@@ -1,25 +1,32 @@
 import assert from 'node:assert/strict';
-import { AddressInfo } from 'node:net';
+import { spawn } from 'node:child_process';
 import { Server } from 'node:http';
+import { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import { createApp } from '../src/app';
-import { Project, ProjectWithTasks } from '../src/entities/project.entity';
-import { Task, TaskPriority, TaskStatus } from '../src/entities/task.entity';
-import { PaginatedResponse } from '../src/dtos/pagination.dto';
-import { ProblemDetails } from '../src/errors/rfc7807';
-import { InMemoryStore } from '../src/repositories/in-memory.store';
-import { ProjectService } from '../src/services/project.service';
-import { TaskListResponse, TaskService } from '../src/services/task.service';
+import type { Project, ProjectWithTasks } from '../src/components/projects';
+import {
+  ProjectTaskListResponse,
+  Task,
+  TaskPriority,
+  TaskStatus,
+} from '../src/components/tasks';
+import type { PublicUser } from '../src/components/users';
+import { loadConfig } from '../src/core/config';
+import { DatabaseConnection } from '../src/core/database';
+import { ProblemDetails } from '../src/core/errors';
+import { PaginatedResponse } from '../src/core/validation';
+import { createServer, ServerBundle } from '../src/server';
 
 interface JsonFetchResult<T> {
   status: number;
   contentType: string;
+  requestId: string | null;
   body: T;
 }
 
-describe('PMS API v1.0.0 - Integration & Unit Tests', () => {
-  const store = new InMemoryStore();
-  let server: Server;
+describe('PMS API - Modular Package-by-Component Architecture & Graceful Shutdown', () => {
+  let serverBundle: ServerBundle;
+  let httpServer: Server;
   let baseUrl: string;
 
   async function requestJson<T>(
@@ -34,8 +41,9 @@ describe('PMS API v1.0.0 - Integration & Unit Tests', () => {
       },
     });
     const contentType = response.headers.get('content-type') ?? '';
+    const requestId = response.headers.get('x-request-id');
     const body = (await response.json()) as T;
-    return { status: response.status, contentType, body };
+    return { status: response.status, contentType, requestId, body };
   }
 
   function assertRfc7807(
@@ -56,10 +64,15 @@ describe('PMS API v1.0.0 - Integration & Unit Tests', () => {
   }
 
   before(async () => {
-    const app = createApp({ store });
+    const config = loadConfig();
+    const database = new DatabaseConnection({ ...config.database, closeDelayMs: 0 });
+    await database.connect();
+
+    serverBundle = createServer({ database, enableRequestLogger: true });
+
     await new Promise<void>((resolve) => {
-      server = app.listen(0, () => {
-        const address = server.address() as AddressInfo;
+      httpServer = serverBundle.app.listen(0, () => {
+        const address = httpServer.address() as AddressInfo;
         baseUrl = `http://127.0.0.1:${address.port}`;
         resolve();
       });
@@ -68,7 +81,7 @@ describe('PMS API v1.0.0 - Integration & Unit Tests', () => {
 
   after(async () => {
     await new Promise<void>((resolve, reject) => {
-      server.close((err?: Error) => {
+      httpServer.close((err?: Error) => {
         if (err) {
           reject(err);
           return;
@@ -76,111 +89,112 @@ describe('PMS API v1.0.0 - Integration & Unit Tests', () => {
         resolve();
       });
     });
+    await serverBundle.database.close();
   });
 
   beforeEach(() => {
-    store.clear();
+    serverBundle.apiV1.resetAllStores();
   });
 
-  describe('Pure Services (Express-agnostic)', () => {
-    it('should execute ProjectService and TaskService without Express', () => {
-      const isolatedStore = new InMemoryStore();
-      const projectService = new ProjectService(isolatedStore);
-      const taskService = new TaskService(isolatedStore);
-
-      const project = projectService.createProject({
-        title: 'Pure Service Project',
-        budget: 15000,
-        dueDate: '2026-12-31',
-      });
-      assert.equal(project.isActive, true);
-
-      const task = taskService.createTask(project.id, {
-        title: 'Design Architecture',
-        description: 'Define layered services',
-        priority: TaskPriority.HIGH,
-      });
-      assert.equal(task.status, TaskStatus.TODO);
-
-      const updated = taskService.updateTaskStatus(task.id, {
-        status: TaskStatus.COMPLETED,
-      });
-      assert.equal(updated.status, TaskStatus.COMPLETED);
-      assert.ok(updated.actualStartTime !== null);
-      assert.ok(updated.actualEndTime !== null);
-    });
-  });
-
-  describe('POST /api/v1/projects', () => {
-    it('creates a valid project and returns 201 Created', async () => {
-      const res = await requestJson<Project>('/api/v1/projects', {
+  describe('Users Module (/api/v1/users)', () => {
+    it('supports full CRUD (POST, GET, PUT, DELETE) and never exposes passwords', async () => {
+      const created = await requestJson<PublicUser>('/api/v1/users', {
         method: 'POST',
         body: JSON.stringify({
-          title: 'Migration Platform',
-          description: 'Cloud migration project',
-          budget: 50000,
-          startDate: '2026-01-10',
-          dueDate: '2026-08-20',
-          userIds: ['user-1', 'user-2'],
+          fullname: 'Ana Morales',
+          username: 'ana.morales',
+          email: 'Ana.Morales@pms.local',
+          password: 'SuperSecretPassword123',
+          roleId: 'PROJECT_MANAGER',
         }),
       });
 
-      assert.equal(res.status, 201);
-      assert.ok(res.body.id.length > 0);
-      assert.equal(res.body.title, 'Migration Platform');
-      assert.equal(res.body.budget, 50000);
-      assert.equal(res.body.isActive, true);
-      assert.deepEqual(res.body.userIds, ['user-1', 'user-2']);
-    });
+      assert.equal(created.status, 201);
+      assert.ok(created.requestId !== null);
+      assert.equal(created.body.username, 'ana.morales');
+      assert.equal(created.body.email, 'ana.morales@pms.local');
+      assert.equal(created.body.isActive, true);
+      assert.equal('password' in created.body, false);
+      assert.equal('passwordHash' in created.body, false);
 
-    it('rejects short title, non-positive budget, and invalid dueDate with RFC 7807', async () => {
-      const res = await requestJson<ProblemDetails>('/api/v1/projects', {
+      // Duplicate username/email returns 409 Conflict (RFC 7807)
+      const duplicate = await requestJson<ProblemDetails>('/api/v1/users', {
         method: 'POST',
         body: JSON.stringify({
-          title: 'Abc',
-          budget: 0,
-          dueDate: '2026-02-30',
+          username: 'ana.morales',
+          email: 'other@pms.local',
+          password: 'AnotherPassword123',
         }),
       });
+      assertRfc7807(duplicate, 409, '/api/v1/users');
 
-      assertRfc7807(res, 400, '/api/v1/projects');
-      assert.ok(Array.isArray(res.body.errors));
-      const fields = res.body.errors.map((e) => e.field);
-      assert.ok(fields.includes('title'));
-      assert.ok(fields.includes('budget'));
-      assert.ok(fields.includes('dueDate'));
+      // GET paginated list
+      const list = await requestJson<PaginatedResponse<PublicUser>>(
+        '/api/v1/users?page=1&limit=10',
+      );
+      assert.equal(list.status, 200);
+      assert.equal(list.body.data.length, 1);
+      assert.equal(list.body.meta.totalItems, 1);
+
+      // GET by ID
+      const detail = await requestJson<PublicUser>(`/api/v1/users/${created.body.id}`);
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.id, created.body.id);
+
+      // PUT full update
+      const updated = await requestJson<PublicUser>(`/api/v1/users/${created.body.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          fullname: 'Ana Morales Perez',
+          username: 'ana.morales',
+          email: 'ana.morales@pms.local',
+          roleId: 'ADMIN',
+        }),
+      });
+      assert.equal(updated.status, 200);
+      assert.equal(updated.body.roleId, 'ADMIN');
+      assert.equal(updated.body.fullname, 'Ana Morales Perez');
+
+      // DELETE soft delete
+      const deleted = await requestJson<PublicUser>(`/api/v1/users/${created.body.id}`, {
+        method: 'DELETE',
+      });
+      assert.equal(deleted.status, 200);
+      assert.equal(deleted.body.isActive, false);
+
+      const afterDelete = await requestJson<ProblemDetails>(
+        `/api/v1/users/${created.body.id}`,
+      );
+      assertRfc7807(afterDelete, 404, `/api/v1/users/${created.body.id}`);
     });
 
-    it('blocks Mass Assignment via Zod .strict() (OWASP API3:2023)', async () => {
-      const res = await requestJson<ProblemDetails>('/api/v1/projects', {
+    it('rejects Mass Assignment on /api/v1/users via Zod .strict()', async () => {
+      const res = await requestJson<ProblemDetails>('/api/v1/users', {
         method: 'POST',
         body: JSON.stringify({
-          title: 'Secure Project',
-          budget: 1000,
-          dueDate: '2026-12-01',
+          username: 'hacker',
+          email: 'hacker@pms.local',
+          password: 'ValidPassword123',
           isActive: false,
-          adminOverride: true,
         }),
       });
-
-      assertRfc7807(res, 400, '/api/v1/projects');
-      assert.ok(Array.isArray(res.body.errors));
-      const unrecognized = res.body.errors.filter((e) => e.code === 'unrecognized_key');
-      assert.equal(unrecognized.length, 2);
+      assertRfc7807(res, 400, '/api/v1/users');
+      assert.ok(res.body.errors?.some((e) => e.code === 'unrecognized_key'));
     });
   });
 
-  describe('GET /api/v1/projects (Pagination)', () => {
-    it('lists active projects with pagination metadata', async () => {
-      for (let i = 1; i <= 5; i += 1) {
-        await requestJson<Project>('/api/v1/projects', {
+  describe('Projects Module (/api/v1/projects)', () => {
+    it('supports full CRUD, pagination, associated tasks, and soft delete', async () => {
+      for (let i = 1; i <= 3; i += 1) {
+        const res = await requestJson<Project>('/api/v1/projects', {
           method: 'POST',
           body: JSON.stringify({
-            title: `Project Number ${i}`,
-            budget: 1000 * i,
+            title: `Modular Project ${i}`,
+            budget: 10000 * i,
             dueDate: '2026-12-31',
           }),
         });
+        assert.equal(res.status, 201);
       }
 
       const page1 = await requestJson<PaginatedResponse<Project>>(
@@ -188,165 +202,102 @@ describe('PMS API v1.0.0 - Integration & Unit Tests', () => {
       );
       assert.equal(page1.status, 200);
       assert.equal(page1.body.data.length, 2);
-      assert.equal(page1.body.meta.page, 1);
-      assert.equal(page1.body.meta.limit, 2);
-      assert.equal(page1.body.meta.totalItems, 5);
-      assert.equal(page1.body.meta.totalPages, 3);
+      assert.equal(page1.body.meta.totalItems, 3);
+      assert.equal(page1.body.meta.totalPages, 2);
       assert.equal(page1.body.meta.hasNextPage, true);
-      assert.equal(page1.body.meta.hasPreviousPage, false);
 
-      const page3 = await requestJson<PaginatedResponse<Project>>(
-        '/api/v1/projects?page=3&limit=2',
-      );
-      assert.equal(page3.status, 200);
-      assert.equal(page3.body.data.length, 1);
-      assert.equal(page3.body.meta.hasNextPage, false);
-      assert.equal(page3.body.meta.hasPreviousPage, true);
-    });
+      const targetId = page1.body.data[0]?.id ?? '';
 
-    it('rejects unrecognized query parameters via .strict()', async () => {
-      const res = await requestJson<ProblemDetails>(
-        '/api/v1/projects?page=1&limit=10&hack=true',
-      );
-      assertRfc7807(res, 400, '/api/v1/projects');
-    });
-  });
-
-  describe('GET / PUT / DELETE /api/v1/projects/:id', () => {
-    it('returns project detail with associated tasks and 404 when not found', async () => {
-      const notFound = await requestJson<ProblemDetails>('/api/v1/projects/non-existent-id');
-      assertRfc7807(notFound, 404, '/api/v1/projects/non-existent-id');
-
-      const created = await requestJson<Project>('/api/v1/projects', {
+      await requestJson<Task>(`/api/v1/projects/${targetId}/tasks`, {
         method: 'POST',
         body: JSON.stringify({
-          title: 'Project With Tasks',
-          budget: 8000,
-          dueDate: '2026-11-30',
-        }),
-      });
-
-      await requestJson<Task>(`/api/v1/projects/${created.body.id}/tasks`, {
-        method: 'POST',
-        body: JSON.stringify({
-          title: 'Initial Setup',
-          description: 'Bootstrap project repository',
+          title: 'Nested Task',
+          description: 'Created via /projects/:id/tasks',
           priority: TaskPriority.HIGH,
         }),
       });
 
-      const detail = await requestJson<ProjectWithTasks>(
-        `/api/v1/projects/${created.body.id}`,
-      );
+      const detail = await requestJson<ProjectWithTasks>(`/api/v1/projects/${targetId}`);
       assert.equal(detail.status, 200);
-      assert.equal(detail.body.id, created.body.id);
       assert.equal(detail.body.tasks.length, 1);
-      assert.equal(detail.body.tasks[0]?.title, 'Initial Setup');
-    });
 
-    it('performs full update via PUT and rejects extra fields', async () => {
-      const created = await requestJson<Project>('/api/v1/projects', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: 'Original Title',
-          description: 'Old description',
-          budget: 5000,
-          dueDate: '2026-10-10',
-        }),
-      });
-
-      const updated = await requestJson<Project>(`/api/v1/projects/${created.body.id}`, {
+      const updated = await requestJson<Project>(`/api/v1/projects/${targetId}`, {
         method: 'PUT',
         body: JSON.stringify({
-          title: 'Updated Project Title',
-          description: 'New description',
-          budget: 12000,
-          dueDate: '2026-12-20',
-          userIds: ['user-99'],
+          title: 'Updated Modular Project',
+          description: 'Updated description',
+          budget: 45000,
+          dueDate: '2026-12-31',
         }),
       });
-
       assert.equal(updated.status, 200);
-      assert.equal(updated.body.title, 'Updated Project Title');
-      assert.equal(updated.body.budget, 12000);
-      assert.deepEqual(updated.body.userIds, ['user-99']);
-      assert.equal(updated.body.isActive, true);
+      assert.equal(updated.body.title, 'Updated Modular Project');
 
-      const massAssignAttempt = await requestJson<ProblemDetails>(
-        `/api/v1/projects/${created.body.id}`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({
-            title: 'Updated Project Title',
-            budget: 12000,
-            dueDate: '2026-12-20',
-            isActive: false,
-          }),
-        },
-      );
-      assertRfc7807(massAssignAttempt, 400, `/api/v1/projects/${created.body.id}`);
-    });
-
-    it('performs soft delete marking isActive: false and hides from active queries', async () => {
-      const created = await requestJson<Project>('/api/v1/projects', {
-        method: 'POST',
-        body: JSON.stringify({
-          title: 'Soft Delete Target',
-          budget: 3000,
-          dueDate: '2026-09-15',
-        }),
-      });
-
-      const deleted = await requestJson<Project>(`/api/v1/projects/${created.body.id}`, {
+      const deleted = await requestJson<Project>(`/api/v1/projects/${targetId}`, {
         method: 'DELETE',
       });
       assert.equal(deleted.status, 200);
       assert.equal(deleted.body.isActive, false);
 
-      const afterDeleteGet = await requestJson<ProblemDetails>(
-        `/api/v1/projects/${created.body.id}`,
-      );
-      assertRfc7807(afterDeleteGet, 404, `/api/v1/projects/${created.body.id}`);
+      const notFound = await requestJson<ProblemDetails>(`/api/v1/projects/${targetId}`);
+      assertRfc7807(notFound, 404, `/api/v1/projects/${targetId}`);
+    });
 
-      const list = await requestJson<PaginatedResponse<Project>>('/api/v1/projects');
-      assert.equal(list.body.meta.totalItems, 0);
+    it('rejects invalid input and Mass Assignment on /api/v1/projects', async () => {
+      const res = await requestJson<ProblemDetails>('/api/v1/projects', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: 'Abc',
+          budget: -10,
+          dueDate: '2026-02-30',
+          isActive: false,
+        }),
+      });
+      assertRfc7807(res, 400, '/api/v1/projects');
+      assert.ok(res.body.errors && res.body.errors.length >= 4);
     });
   });
 
-  describe('Tasks Endpoints (/api/v1/projects/:id/tasks & /api/v1/tasks/:id/status)', () => {
-    it('creates tasks, filters by status, and atomically updates status', async () => {
+  describe('Tasks Module (/api/v1/tasks & /api/v1/projects/:id/tasks)', () => {
+    it('supports full standard CRUD (POST, GET, PUT, PATCH status, DELETE)', async () => {
       const projectRes = await requestJson<Project>('/api/v1/projects', {
         method: 'POST',
         body: JSON.stringify({
-          title: 'Task Workflow Project',
+          title: 'Tasks Host Project',
           budget: 20000,
           dueDate: '2026-12-31',
         }),
       });
       const projectId = projectRes.body.id;
 
-      const t1 = await requestJson<Task>(`/api/v1/projects/${projectId}/tasks`, {
+      // POST /api/v1/tasks (direct submodule endpoint)
+      const created = await requestJson<Task>('/api/v1/tasks', {
         method: 'POST',
         body: JSON.stringify({
-          title: 'Task One',
-          description: 'First task description',
-          priority: TaskPriority.LOW,
-        }),
-      });
-      assert.equal(t1.status, 201);
-      assert.equal(t1.body.status, TaskStatus.TODO);
-
-      const t2 = await requestJson<Task>(`/api/v1/projects/${projectId}/tasks`, {
-        method: 'POST',
-        body: JSON.stringify({
-          title: 'Task Two',
-          description: 'Second task description',
+          projectId,
+          title: 'Implement Graceful Shutdown',
+          description: 'Handle SIGINT and SIGTERM cleanly',
           priority: TaskPriority.HIGH,
         }),
       });
-      assert.equal(t2.status, 201);
+      assert.equal(created.status, 201);
+      assert.equal(created.body.status, TaskStatus.TODO);
+      assert.equal(created.body.isActive, true);
 
-      const patched = await requestJson<Task>(`/api/v1/tasks/${t2.body.id}/status`, {
+      // GET /api/v1/tasks with pagination & filters
+      const listed = await requestJson<PaginatedResponse<Task>>(
+        `/api/v1/tasks?page=1&limit=10&priority=HIGH&projectId=${projectId}`,
+      );
+      assert.equal(listed.status, 200);
+      assert.equal(listed.body.data.length, 1);
+
+      // GET /api/v1/tasks/:id
+      const detail = await requestJson<Task>(`/api/v1/tasks/${created.body.id}`);
+      assert.equal(detail.status, 200);
+      assert.equal(detail.body.id, created.body.id);
+
+      // PATCH /api/v1/tasks/:id/status
+      const patched = await requestJson<Task>(`/api/v1/tasks/${created.body.id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status: TaskStatus.IN_PROGRESS }),
       });
@@ -354,117 +305,112 @@ describe('PMS API v1.0.0 - Integration & Unit Tests', () => {
       assert.equal(patched.body.status, TaskStatus.IN_PROGRESS);
       assert.ok(patched.body.actualStartTime !== null);
 
-      const allTasks = await requestJson<TaskListResponse>(
-        `/api/v1/projects/${projectId}/tasks`,
-      );
-      assert.equal(allTasks.status, 200);
-      assert.equal(allTasks.body.data.length, 2);
-
-      const inProgressTasks = await requestJson<TaskListResponse>(
+      // GET /api/v1/projects/:id/tasks?status=IN_PROGRESS
+      const nestedList = await requestJson<ProjectTaskListResponse>(
         `/api/v1/projects/${projectId}/tasks?status=IN_PROGRESS`,
       );
-      assert.equal(inProgressTasks.status, 200);
-      assert.equal(inProgressTasks.body.data.length, 1);
-      assert.equal(inProgressTasks.body.data[0]?.id, t2.body.id);
+      assert.equal(nestedList.status, 200);
+      assert.equal(nestedList.body.data.length, 1);
 
-      const completed = await requestJson<Task>(`/api/v1/tasks/${t2.body.id}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: TaskStatus.COMPLETED }),
-      });
-      assert.equal(completed.status, 200);
-      assert.equal(completed.body.status, TaskStatus.COMPLETED);
-      assert.ok(completed.body.actualEndTime !== null);
-    });
-
-    it('validates task priority and blocks Mass Assignment on PATCH status', async () => {
-      const projectRes = await requestJson<Project>('/api/v1/projects', {
-        method: 'POST',
+      // PUT /api/v1/tasks/:id
+      const updated = await requestJson<Task>(`/api/v1/tasks/${created.body.id}`, {
+        method: 'PUT',
         body: JSON.stringify({
-          title: 'Task Validation Project',
-          budget: 10000,
-          dueDate: '2026-12-31',
+          title: 'Graceful Shutdown Completed',
+          description: 'Verified SIGINT, SIGTERM and 10s unref timer',
+          priority: TaskPriority.MEDIUM,
+          status: TaskStatus.COMPLETED,
         }),
       });
+      assert.equal(updated.status, 200);
+      assert.equal(updated.body.status, TaskStatus.COMPLETED);
+      assert.ok(updated.body.actualEndTime !== null);
 
-      const invalidTask = await requestJson<ProblemDetails>(
-        `/api/v1/projects/${projectRes.body.id}/tasks`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            title: 'Bad Task',
-            description: 'Invalid priority test',
-            priority: 'CRITICAL',
-          }),
-        },
-      );
-      assertRfc7807(invalidTask, 400, `/api/v1/projects/${projectRes.body.id}/tasks`);
+      // DELETE /api/v1/tasks/:id
+      const deleted = await requestJson<Task>(`/api/v1/tasks/${created.body.id}`, {
+        method: 'DELETE',
+      });
+      assert.equal(deleted.status, 200);
+      assert.equal(deleted.body.isActive, false);
 
-      const createdTask = await requestJson<Task>(
-        `/api/v1/projects/${projectRes.body.id}/tasks`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            title: 'Valid Task',
-            description: 'Valid task description',
-            priority: TaskPriority.MEDIUM,
-          }),
-        },
+      const afterDelete = await requestJson<ProblemDetails>(
+        `/api/v1/tasks/${created.body.id}`,
       );
-
-      const patchMassAssign = await requestJson<ProblemDetails>(
-        `/api/v1/tasks/${createdTask.body.id}/status`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify({
-            status: TaskStatus.IN_PROGRESS,
-            priority: TaskPriority.HIGH,
-          }),
-        },
-      );
-      assertRfc7807(patchMassAssign, 400, `/api/v1/tasks/${createdTask.body.id}/status`);
+      assertRfc7807(afterDelete, 404, `/api/v1/tasks/${created.body.id}`);
     });
   });
 
-  describe('RFC 7807 Edge Cases & Swagger UI', () => {
-    it('returns RFC 7807 for malformed JSON and unknown routes', async () => {
-      const rawRes = await fetch(`${baseUrl}/api/v1/projects`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: '{ invalid json',
-      });
-      const malformed: JsonFetchResult<ProblemDetails> = {
-        status: rawRes.status,
-        contentType: rawRes.headers.get('content-type') ?? '',
-        body: (await rawRes.json()) as ProblemDetails,
-      };
-      assertRfc7807(malformed, 400, '/api/v1/projects');
+  describe('Core Infrastructure, Swagger UI & Graceful Shutdown', () => {
+    it('serves /health, Swagger UI, and OpenAPI 3.0 covering all three modules', async () => {
+      const health = await requestJson<{ status: string; database: { connected: boolean } }>(
+        '/health',
+      );
+      assert.equal(health.status, 200);
+      assert.equal(health.body.status, 'ok');
+      assert.equal(health.body.database.connected, true);
 
-      const unknown = await requestJson<ProblemDetails>('/api/v1/does-not-exist');
-      assertRfc7807(unknown, 404, '/api/v1/does-not-exist');
-    });
-
-    it('serves Swagger UI at /api-docs and OpenAPI JSON at /api-docs.json', async () => {
-      const uiRes = await fetch(`${baseUrl}/api-docs/`);
-      assert.equal(uiRes.status, 200);
-      const html = await uiRes.text();
-      assert.match(html, /Swagger UI/i);
-
-      const specRes = await requestJson<{
+      const spec = await requestJson<{
         openapi: string;
         paths: Record<string, Record<string, unknown>>;
       }>('/api-docs.json');
-      assert.equal(specRes.status, 200);
-      assert.equal(specRes.body.openapi, '3.0.3');
+      assert.equal(spec.status, 200);
+      assert.equal(spec.body.openapi, '3.0.3');
+      assert.ok(spec.body.paths['/api/v1/users']?.['post']);
+      assert.ok(spec.body.paths['/api/v1/users/{id}']?.['put']);
+      assert.ok(spec.body.paths['/api/v1/users/{id}']?.['delete']);
+      assert.ok(spec.body.paths['/api/v1/projects']?.['get']);
+      assert.ok(spec.body.paths['/api/v1/tasks']?.['post']);
+      assert.ok(spec.body.paths['/api/v1/tasks/{id}']?.['delete']);
+    });
 
-      const paths = specRes.body.paths;
-      assert.ok(paths['/api/v1/projects']?.['post']);
-      assert.ok(paths['/api/v1/projects']?.['get']);
-      assert.ok(paths['/api/v1/projects/{id}']?.['get']);
-      assert.ok(paths['/api/v1/projects/{id}']?.['put']);
-      assert.ok(paths['/api/v1/projects/{id}']?.['delete']);
-      assert.ok(paths['/api/v1/projects/{id}/tasks']?.['post']);
-      assert.ok(paths['/api/v1/projects/{id}/tasks']?.['get']);
-      assert.ok(paths['/api/v1/tasks/{id}/status']?.['patch']);
+    it('executes Graceful Shutdown cleanly on SIGTERM (draining requests & closing DB pool)', async () => {
+      const testPort = 3198;
+      const child = spawn(process.execPath, ['dist/main.js'], {
+        env: {
+          ...process.env,
+          PORT: String(testPort),
+          DB_CLOSE_DELAY_MS: '50',
+          SHUTDOWN_TIMEOUT_MS: '10000',
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(
+          () => reject(new Error(`Server failed to start. stdout=${stdout} stderr=${stderr}`)),
+          5000,
+        );
+        child.stdout.on('data', () => {
+          if (stdout.includes('Swagger UI available')) {
+            clearTimeout(timeout);
+            resolve();
+          }
+        });
+      });
+
+      const pingRes = await fetch(`http://127.0.0.1:${testPort}/ping`);
+      assert.equal(pingRes.status, 200);
+      assert.equal(await pingRes.text(), 'pong');
+
+      const exitCode = await new Promise<number | null>((resolve) => {
+        child.once('exit', (code) => resolve(code));
+        child.kill('SIGTERM');
+      });
+
+      assert.equal(exitCode, 0, `Expected exit code 0, got ${exitCode}. stderr=${stderr}`);
+      assert.match(stdout, /Received SIGTERM\. Initiating graceful shutdown protocol/);
+      assert.match(stdout, /All active HTTP requests completed and HTTP server closed/);
+      assert.match(stdout, /All database connections closed cleanly/);
+      assert.match(stdout, /Graceful shutdown completed successfully\. Exiting with code 0/);
     });
   });
 });

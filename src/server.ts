@@ -1,41 +1,75 @@
-import dotenv from 'dotenv';
-import { Server } from 'node:http';
-import { createApp } from './app';
+import cors from 'cors';
+import express, { Express, NextFunction, Request, Response } from 'express';
+import swaggerUi from 'swagger-ui-express';
+import { ApiV1RouterBundle, createApiV1Router } from './api.router';
+import { loadConfig } from './core/config';
+import { DatabaseConnection } from './core/database';
+import { openApiSpec } from './core/docs/swagger';
+import { errorHandler, notFoundMiddleware, requestLogger } from './core/middlewares';
 
-dotenv.config();
-
-function resolvePort(): number {
-  const rawPort = process.env['PORT'];
-  if (!rawPort) {
-    return 3000;
-  }
-  const parsed = Number.parseInt(rawPort, 10);
-  if (Number.isNaN(parsed) || parsed < 1 || parsed > 65535) {
-    return 3000;
-  }
-  return parsed;
+export interface CreateServerOptions {
+  database?: DatabaseConnection;
+  enableRequestLogger?: boolean;
 }
 
-const port = resolvePort();
-const app = createApp();
+export interface ServerBundle {
+  readonly app: Express;
+  readonly apiV1: ApiV1RouterBundle;
+  readonly database: DatabaseConnection;
+  markShuttingDown(): void;
+}
 
-// Single-process execution preserves consistent in-memory persistence for Milestone 1.
-const server: Server = app.listen(port, () => {
-  console.log(`PMS API server is running on http://localhost:${port}`);
-  console.log(`Swagger UI available at http://localhost:${port}/api-docs`);
-});
+export function createServer(options: CreateServerOptions = {}): ServerBundle {
+  const app: Express = express();
+  const database = options.database ?? new DatabaseConnection(loadConfig().database);
+  const enableLogger = options.enableRequestLogger ?? true;
+  let shuttingDown = false;
 
-function gracefulShutdown(signal: string): void {
-  console.log(`Received ${signal}. Closing HTTP server gracefully...`);
-  server.close((err?: Error) => {
-    if (err) {
-      console.error('Error while closing server:', err);
-      process.exit(1);
+  app.use(cors());
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: false }));
+
+  if (enableLogger) {
+    app.use(requestLogger);
+  }
+
+  // Inform HTTP clients to close keep-alive connections once shutdown begins
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    if (shuttingDown) {
+      res.setHeader('Connection', 'close');
     }
-    console.log('HTTP server closed gracefully.');
-    process.exit(0);
+    next();
   });
-}
 
-process.on('SIGINT', () => gracefulShutdown('SIGINT'));
-process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  app.get('/ping', (_req: Request, res: Response) => {
+    res.status(200).type('text/plain').send('pong');
+  });
+
+  app.get('/health', (_req: Request, res: Response) => {
+    res.status(shuttingDown ? 503 : 200).json({
+      status: shuttingDown ? 'shutting_down' : 'ok',
+      database: database.getStatus(),
+    });
+  });
+
+  app.get('/api-docs.json', (_req: Request, res: Response) => {
+    res.status(200).json(openApiSpec);
+  });
+
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+
+  const apiV1 = createApiV1Router();
+  app.use('/api/v1', apiV1.router);
+
+  app.use(notFoundMiddleware);
+  app.use(errorHandler);
+
+  return {
+    app,
+    apiV1,
+    database,
+    markShuttingDown: (): void => {
+      shuttingDown = true;
+    },
+  };
+}
