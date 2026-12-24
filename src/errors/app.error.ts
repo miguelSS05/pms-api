@@ -1,0 +1,71 @@
+import { PROBLEM_TYPES, ProblemDetailErrorItem } from './rfc7807';
+
+export class AppError extends Error {
+  public readonly status: number;
+  public readonly type: string;
+  public readonly title: string;
+  public readonly detail: string;
+  public readonly errors?: ProblemDetailErrorItem[];
+
+  constructor(params: {
+    status: number;
+    type: string;
+    title: string;
+    detail: string;
+    errors?: ProblemDetailErrorItem[];
+  }) {
+    super(params.detail);
+    this.name = this.constructor.name;
+    this.status = params.status;
+    this.type = params.type;
+    this.title = params.title;
+    this.detail = params.detail;
+    this.errors = params.errors;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export class NotFoundError extends AppError {
+  constructor(detail: string) {
+    super({
+      status: 404,
+      type: PROBLEM_TYPES.NOT_FOUND,
+      title: 'Resource Not Found',
+      detail,
+    });
+  }
+}
+
+export class BadRequestError extends AppError {
+  constructor(detail: string) {
+    super({
+      status: 400,
+      type: PROBLEM_TYPES.BAD_REQUEST,
+      title: 'Bad Request',
+      detail,
+    });
+  }
+}
+
+export class ConflictError extends AppError {
+  constructor(detail: string) {
+    super({
+      status: 409,
+      type: PROBLEM_TYPES.CONFLICT,
+      title: 'Resource Conflict',
+      detail,
+    });
+  }
+}
+
+export class ValidationError extends AppError {
+  constructor(detail: string, errors: ProblemDetailErrorItem[]) {
+    super({
+      status: 400,
+      type: PROBLEM_TYPES.VALIDATION_ERROR,
+      title: 'Validation Error',
+      detail,
+      errors,
+    });
+  }
+}
