@@ -1,4 +1,4 @@
-import { Task, TaskPriority, TaskStatus } from './tasks.dto';
+import { TaskPriority, TaskRecord, TaskStatus } from './tasks.dto';
 
 export interface TaskSearchCriteria {
   projectId?: string;
@@ -7,25 +7,25 @@ export interface TaskSearchCriteria {
 }
 
 export class TasksRepository {
-  private readonly tasks = new Map<string, Task>();
+  private readonly tasks = new Map<string, TaskRecord>();
 
-  private clone(task: Task): Task {
+  private clone(task: TaskRecord): TaskRecord {
     return { ...task };
   }
 
-  public save(task: Task): Task {
+  public save(task: TaskRecord): TaskRecord {
     const copy = this.clone(task);
     this.tasks.set(copy.id, copy);
     return this.clone(copy);
   }
 
-  public findById(id: string): Task | undefined {
+  public findById(id: string): TaskRecord | undefined {
     const found = this.tasks.get(id);
     return found ? this.clone(found) : undefined;
   }
 
-  public findAllActive(criteria: TaskSearchCriteria = {}): Task[] {
-    const result: Task[] = [];
+  public findAllActive(criteria: TaskSearchCriteria = {}): TaskRecord[] {
+    const result: TaskRecord[] = [];
     for (const task of this.tasks.values()) {
       if (!task.isActive) {
         continue;

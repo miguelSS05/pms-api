@@ -13,7 +13,7 @@ export enum TaskStatus {
   COMPLETED = 'COMPLETED',
 }
 
-export interface Task {
+export interface TaskRecord {
   id: string;
   projectId: string;
   title: string;
@@ -32,7 +32,7 @@ export interface Task {
 }
 
 export interface ProjectTaskListResponse {
-  data: Task[];
+  data: TaskRecord[];
   meta: {
     projectId: string;
     totalItems: number;

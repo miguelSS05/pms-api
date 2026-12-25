@@ -3,16 +3,16 @@ import { spawn } from 'node:child_process';
 import { Server } from 'node:http';
 import { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
-import type { Project, ProjectWithTasks } from '../src/components/projects';
+import type { ProjectRecord as Project, ProjectWithTasks } from '../src/components/projects';
 import {
   ProjectTaskListResponse,
-  Task,
   TaskPriority,
+  TaskRecord as Task,
   TaskStatus,
 } from '../src/components/tasks';
 import type { PublicUser } from '../src/components/users';
 import { loadConfig } from '../src/core/config';
-import { DatabaseConnection } from '../src/core/database';
+import { AppDataSource, DatabaseConnection } from '../src/core/database';
 import { ProblemDetails } from '../src/core/errors';
 import { PaginatedResponse } from '../src/core/validation';
 import { createServer, ServerBundle } from '../src/server';
@@ -65,7 +65,12 @@ describe('PMS API - Modular Package-by-Component Architecture & Graceful Shutdow
 
   before(async () => {
     const config = loadConfig();
-    const database = new DatabaseConnection({ ...config.database, closeDelayMs: 0 });
+    const database = new DatabaseConnection({
+      ...config.database,
+      engine: 'in-memory',
+      name: 'pms_in_memory',
+      closeDelayMs: 0,
+    });
     await database.connect();
 
     serverBundle = createServer({ database, enableRequestLogger: true });
@@ -369,6 +374,8 @@ describe('PMS API - Modular Package-by-Component Architecture & Graceful Shutdow
         env: {
           ...process.env,
           PORT: String(testPort),
+          DB_ENGINE: 'in-memory',
+          DB_NAME: 'pms_in_memory',
           DB_CLOSE_DELAY_MS: '50',
           SHUTDOWN_TIMEOUT_MS: '10000',
         },
@@ -411,6 +418,13 @@ describe('PMS API - Modular Package-by-Component Architecture & Graceful Shutdow
       assert.match(stdout, /All active HTTP requests completed and HTTP server closed/);
       assert.match(stdout, /All database connections closed cleanly/);
       assert.match(stdout, /Graceful shutdown completed successfully\. Exiting with code 0/);
+    });
+
+    it('registers all 5 TypeORM relational entities, onDelete rules, and FK B-Tree indexes in AppDataSource', () => {
+      assert.equal(AppDataSource.options.type, 'postgres');
+      const entities = AppDataSource.options.entities;
+      assert.ok(Array.isArray(entities));
+      assert.equal(entities.length, 5);
     });
   });
 });

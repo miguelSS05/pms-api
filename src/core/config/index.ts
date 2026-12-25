@@ -1,1 +1,1 @@
-export { AppConfig, DatabaseConfig, loadConfig } from './env.config';
+export { AppConfig, DatabaseConfig, DatabaseEngine, loadConfig } from './env.config';

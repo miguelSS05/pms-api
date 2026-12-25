@@ -1,7 +1,9 @@
-import { DatabaseConfig } from '../config';
+import { DataSource } from 'typeorm';
+import { DatabaseConfig, DatabaseEngine } from '../config';
+import { createAppDataSource } from './data-source';
 
 export interface DatabasePoolStatus {
-  engine: 'in-memory';
+  engine: DatabaseEngine;
   name: string;
   connected: boolean;
   poolSize: number;
@@ -11,11 +13,24 @@ export interface DatabasePoolStatus {
 export class DatabaseConnection {
   private connected = false;
   private activeConnections = 0;
+  private dataSource: DataSource | null = null;
 
   constructor(private readonly config: DatabaseConfig) {}
 
   public async connect(): Promise<void> {
     if (this.connected) {
+      return;
+    }
+
+    if (this.config.engine === 'postgres') {
+      const ds = createAppDataSource(this.config);
+      await ds.initialize();
+      this.dataSource = ds;
+      this.connected = true;
+      this.activeConnections = this.config.poolSize;
+      console.log(
+        `[Database] Connected to PostgreSQL (${this.config.host}:${this.config.port}/${this.config.name}, entities=${ds.entityMetadatas.length}, poolSize=${this.config.poolSize}).`,
+      );
       return;
     }
 
@@ -36,7 +51,10 @@ export class DatabaseConnection {
       `[Database] Draining and closing ${this.activeConnections} pooled connection(s) for '${this.config.name}'...`,
     );
 
-    if (this.config.closeDelayMs > 0) {
+    if (this.dataSource && this.dataSource.isInitialized) {
+      await this.dataSource.destroy();
+      this.dataSource = null;
+    } else if (this.config.closeDelayMs > 0) {
       await new Promise<void>((resolve) => {
         setTimeout(resolve, this.config.closeDelayMs);
       });
@@ -45,6 +63,10 @@ export class DatabaseConnection {
     this.activeConnections = 0;
     this.connected = false;
     console.log('[Database] All database connections closed cleanly.');
+  }
+
+  public getDataSource(): DataSource | null {
+    return this.dataSource;
   }
 
   public getStatus(): DatabasePoolStatus {

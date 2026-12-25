@@ -110,27 +110,81 @@ pms-api/
    npm install
    ```
 
-2. **Configurar variables de entorno (opcional):**
+2. **Configurar variables de entorno:**
    ```bash
    cp .env.example .env
    ```
 
-3. **Ejecutar en desarrollo (con recarga automática):**
+3. **Levantar PostgreSQL en Docker:**
+   ```bash
+   docker compose up -d
+   ```
+   *(Si tu usuario aún no pertenece al grupo `docker`, ejecuta `sudo docker compose up -d`.)*
+
+   **Credenciales para DBeaver / pgAdmin:**
+   - **Host:** `localhost`
+   - **Puerto:** `5432`
+   - **Base de datos:** `pms_db`
+   - **Usuario:** `pms_user`
+   - **Contraseña:** `pms_password`
+
+4. **Ejecutar el sembrado inicial idempotente (TypeORM + `DDLUtil.seedDefaultData`):**
+   ```bash
+   npm run seed
+   ```
+   Puedes ejecutar `npm run seed` múltiples veces seguidas: no generará duplicados ni excepciones.
+
+5. **Verificar tablas físicas, índices B-Tree y consulta relacional en PostgreSQL:**
+   ```bash
+   npm run db:verify
+   ```
+
+6. **Ejecutar en desarrollo (con recarga automática):**
    ```bash
    npm run dev
    ```
 
-4. **Compilar a `dist/` y ejecutar en producción:**
+7. **Compilar a `dist/` y ejecutar en producción:**
    ```bash
    npm run build
    npm start
    ```
 
-5. **Verificación de tipos estrictos y pruebas automatizadas:**
+8. **Verificación de tipos estrictos y pruebas automatizadas:**
    ```bash
    npm run typecheck
    npm test
    ```
+
+---
+
+## Modelo Relacional en PostgreSQL (TypeORM)
+
+Registrado en `src/core/database/data-source.ts` (`entities: [Role, User, Project, Task, Comment]`):
+
+| Entidad | Tabla física | Relaciones e integridad referencial | Índices B-Tree en FK |
+| :--- | :--- | :--- | :--- |
+| `Role` | `roles` | `1:N` con `User` (`name` UNIQUE) | — |
+| `User` | `users` | `@ManyToOne` `Role` (`onDelete: RESTRICT`, `email` UNIQUE) | `idx_users_role_id` (`role_id`) |
+| `Project` | `projects` | `@ManyToOne` `User` (`owner`, `onDelete: CASCADE`), `@OneToMany` `Task` | `idx_projects_owner_id` (`owner_id`) |
+| `Task` | `tasks` | `@ManyToOne` `Project` (`onDelete: CASCADE`), `@ManyToOne` `User` (`assignedTo`, `onDelete: SET NULL`, nullable), `@OneToMany` `Comment` | `idx_tasks_project_id` (`project_id`), `idx_tasks_assigned_to_id` (`assigned_to_id`) |
+| `Comment` | `comments` | `@ManyToOne` `Task` (`onDelete: CASCADE`), `@ManyToOne` `User` (`author`, `onDelete: CASCADE`) | `idx_comments_task_id` (`task_id`), `idx_comments_author_id` (`author_id`) |
+
+### Consultas de verificación en DBeaver / pgAdmin
+
+```sql
+-- 1. Verificar las 5 tablas físicas en plural
+SELECT table_name
+FROM information_schema.tables
+WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+ORDER BY table_name;
+
+-- 2. Verificar los índices B-Tree en las claves foráneas
+SELECT tablename, indexname, indexdef
+FROM pg_indexes
+WHERE schemaname = 'public'
+ORDER BY tablename, indexname;
+```
 
 ---
 

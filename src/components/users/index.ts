@@ -1,10 +1,12 @@
 import { Router } from 'express';
 import { UsersController } from './users.controller';
 import { PublicUser } from './users.dto';
+import { User } from './users.entity';
 import { UsersRepository } from './users.repository';
 import { createUsersRouter } from './users.routes';
 import { UsersService } from './users.service';
 
+export { User };
 export type { PublicUser };
 
 export interface UsersModule {

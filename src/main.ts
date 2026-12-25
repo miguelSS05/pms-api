@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { Server } from 'node:http';
 import { loadConfig } from './core/config';
 import { DatabaseConnection } from './core/database';

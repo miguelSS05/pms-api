@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { createProjectsModule, ProjectsModule } from './components/projects';
-import { createTasksModule, Task, TasksModule } from './components/tasks';
+import { createTasksModule, TaskRecord, TasksModule } from './components/tasks';
 import { createUsersModule, UsersModule } from './components/users';
 
 export interface ApiV1RouterBundle {
@@ -12,7 +12,7 @@ export function createApiV1Router(): ApiV1RouterBundle {
   let tasksModuleRef: TasksModule | undefined;
 
   const projectsModule: ProjectsModule = createProjectsModule({
-    findTasksByProjectId: (projectId: string): Task[] =>
+    findTasksByProjectId: (projectId: string): TaskRecord[] =>
       tasksModuleRef ? tasksModuleRef.findActiveTasksByProjectId(projectId) : [],
   });
 

@@ -6,8 +6,8 @@ import {
   CreateTaskDto,
   ListTasksQueryDto,
   ProjectTaskListResponse,
-  Task,
   TaskFilterQueryDto,
+  TaskRecord,
   TaskStatus,
   UpdateTaskDto,
   UpdateTaskStatusDto,
@@ -22,16 +22,16 @@ export class TasksService {
     private readonly isActiveProject: ProjectActiveChecker,
   ) {}
 
-  public createTask(dto: CreateTaskDto): Task {
+  public createTask(dto: CreateTaskDto): TaskRecord {
     const { projectId, ...taskFields } = dto;
     return this.createTaskForProject(projectId, taskFields);
   }
 
-  public createTaskForProject(projectId: string, dto: CreateProjectTaskDto): Task {
+  public createTaskForProject(projectId: string, dto: CreateProjectTaskDto): TaskRecord {
     this.ensureActiveProjectExists(projectId);
 
     const now = new Date().toISOString();
-    const task: Task = {
+    const task: TaskRecord = {
       id: randomUUID(),
       projectId,
       title: dto.title,
@@ -52,7 +52,7 @@ export class TasksService {
     return this.repository.save(task);
   }
 
-  public listTasks(query: ListTasksQueryDto): PaginatedResponse<Task> {
+  public listTasks(query: ListTasksQueryDto): PaginatedResponse<TaskRecord> {
     if (query.projectId !== undefined) {
       this.ensureActiveProjectExists(query.projectId);
     }
@@ -89,11 +89,11 @@ export class TasksService {
     };
   }
 
-  public getTaskById(taskId: string): Task {
+  public getTaskById(taskId: string): TaskRecord {
     return this.findActiveTaskOrThrow(taskId);
   }
 
-  public updateTask(taskId: string, dto: UpdateTaskDto): Task {
+  public updateTask(taskId: string, dto: UpdateTaskDto): TaskRecord {
     const existing = this.findActiveTaskOrThrow(taskId);
     const now = new Date().toISOString();
     const { actualStartTime, actualEndTime } = this.computeActualTimestamps(
@@ -102,7 +102,7 @@ export class TasksService {
       now,
     );
 
-    const updated: Task = {
+    const updated: TaskRecord = {
       ...existing,
       title: dto.title,
       description: dto.description,
@@ -120,7 +120,7 @@ export class TasksService {
     return this.repository.save(updated);
   }
 
-  public updateTaskStatus(taskId: string, dto: UpdateTaskStatusDto): Task {
+  public updateTaskStatus(taskId: string, dto: UpdateTaskStatusDto): TaskRecord {
     const existing = this.findActiveTaskOrThrow(taskId);
     const now = new Date().toISOString();
     const { actualStartTime, actualEndTime } = this.computeActualTimestamps(
@@ -129,7 +129,7 @@ export class TasksService {
       now,
     );
 
-    const updated: Task = {
+    const updated: TaskRecord = {
       ...existing,
       status: dto.status,
       actualStartTime,
@@ -140,9 +140,9 @@ export class TasksService {
     return this.repository.save(updated);
   }
 
-  public softDeleteTask(taskId: string): Task {
+  public softDeleteTask(taskId: string): TaskRecord {
     const existing = this.findActiveTaskOrThrow(taskId);
-    const deleted: Task = {
+    const deleted: TaskRecord = {
       ...existing,
       isActive: false,
       updatedAt: new Date().toISOString(),
@@ -151,11 +151,11 @@ export class TasksService {
     return this.repository.save(deleted);
   }
 
-  public findActiveTasksByProjectId(projectId: string): Task[] {
+  public findActiveTasksByProjectId(projectId: string): TaskRecord[] {
     return this.repository.findAllActive({ projectId });
   }
 
-  private findActiveTaskOrThrow(taskId: string): Task {
+  private findActiveTaskOrThrow(taskId: string): TaskRecord {
     const existing = this.repository.findById(taskId);
     if (!existing || !existing.isActive || !this.isActiveProject(existing.projectId)) {
       throw new NotFoundError(`Task with id '${taskId}' was not found.`);
@@ -170,7 +170,7 @@ export class TasksService {
   }
 
   private computeActualTimestamps(
-    existing: Task,
+    existing: TaskRecord,
     nextStatus: TaskStatus,
     now: string,
   ): { actualStartTime: string | null; actualEndTime: string | null } {

@@ -5,16 +5,16 @@ import {
   PaginatedResponse,
   PaginationQueryDto,
 } from '../../core/validation';
-import type { Task } from '../tasks';
+import type { TaskRecord } from '../tasks';
 import {
   CreateProjectDto,
-  Project,
+  ProjectRecord,
   ProjectWithTasks,
   UpdateProjectDto,
 } from './projects.dto';
 import { ProjectsRepository } from './projects.repository';
 
-export type ProjectTasksProvider = (projectId: string) => Task[];
+export type ProjectTasksProvider = (projectId: string) => TaskRecord[];
 
 export class ProjectsService {
   constructor(
@@ -22,9 +22,9 @@ export class ProjectsService {
     private readonly findTasksByProjectId: ProjectTasksProvider,
   ) {}
 
-  public createProject(dto: CreateProjectDto): Project {
+  public createProject(dto: CreateProjectDto): ProjectRecord {
     const now = new Date().toISOString();
-    const project: Project = {
+    const project: ProjectRecord = {
       id: randomUUID(),
       title: dto.title,
       description: dto.description ?? null,
@@ -40,7 +40,7 @@ export class ProjectsService {
     return this.repository.save(project);
   }
 
-  public listProjects(query: PaginationQueryDto): PaginatedResponse<Project> {
+  public listProjects(query: PaginationQueryDto): PaginatedResponse<ProjectRecord> {
     const activeProjects = this.repository.findAllActive();
     return buildPaginatedResponse(activeProjects, query.page, query.limit);
   }
@@ -55,9 +55,9 @@ export class ProjectsService {
     };
   }
 
-  public updateProject(id: string, dto: UpdateProjectDto): Project {
+  public updateProject(id: string, dto: UpdateProjectDto): ProjectRecord {
     const existing = this.findActiveProjectOrThrow(id);
-    const updated: Project = {
+    const updated: ProjectRecord = {
       ...existing,
       title: dto.title,
       description: dto.description ?? null,
@@ -71,9 +71,9 @@ export class ProjectsService {
     return this.repository.save(updated);
   }
 
-  public softDeleteProject(id: string): Project {
+  public softDeleteProject(id: string): ProjectRecord {
     const existing = this.findActiveProjectOrThrow(id);
-    const deleted: Project = {
+    const deleted: ProjectRecord = {
       ...existing,
       isActive: false,
       updatedAt: new Date().toISOString(),
@@ -87,7 +87,7 @@ export class ProjectsService {
     return Boolean(project && project.isActive);
   }
 
-  private findActiveProjectOrThrow(id: string): Project {
+  private findActiveProjectOrThrow(id: string): ProjectRecord {
     const project = this.repository.findById(id);
     if (!project || !project.isActive) {
       throw new NotFoundError(`Project with id '${id}' was not found.`);

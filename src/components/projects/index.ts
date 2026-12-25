@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { ProjectsController } from './projects.controller';
-import { Project, ProjectWithTasks } from './projects.dto';
+import { ProjectRecord, ProjectWithTasks } from './projects.dto';
+import { Project } from './projects.entity';
 import { ProjectsRepository } from './projects.repository';
 import { createProjectsRouter } from './projects.routes';
 import { ProjectsService, ProjectTasksProvider } from './projects.service';
 
-export type { Project, ProjectTasksProvider, ProjectWithTasks };
+export { Project };
+export type { ProjectRecord, ProjectTasksProvider, ProjectWithTasks };
 
 export interface ProjectsModuleDependencies {
   findTasksByProjectId: ProjectTasksProvider;

@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { isoDateStringSchema } from '../../core/validation';
-import type { Task } from '../tasks';
+import type { TaskRecord } from '../tasks';
 
-export interface Project {
+export interface ProjectRecord {
   id: string;
   title: string;
   description: string | null;
@@ -15,8 +15,8 @@ export interface Project {
   updatedAt: string;
 }
 
-export interface ProjectWithTasks extends Project {
-  tasks: Task[];
+export interface ProjectWithTasks extends ProjectRecord {
+  tasks: TaskRecord[];
 }
 
 const ProjectPayloadBaseSchema = z
