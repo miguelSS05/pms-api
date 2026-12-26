@@ -208,16 +208,19 @@ describe('JWT Authentication & RBAC Authorization Suite', () => {
   });
 
   describe('Protected PMS Routes & RBAC Matrix', () => {
+    const HOTEL_ID = '550e8400-e29b-41d4-a716-446655440000';
+
     it('POST /api/v1/rooms requires rooms:create (allows SUPER_ADMIN & rooms:*, denies HOUSEKEEPING & GUEST)', async () => {
       const superAdminRes = await requestJson<RoomRecord>('/api/v1/rooms', {
         method: 'POST',
         headers: bearerHeaders(USERS.SUPER_ADMIN),
         body: JSON.stringify({
+          hotelId: HOTEL_ID,
           number: '101',
           type: RoomType.DELUXE,
           floor: 1,
           capacity: 2,
-          ratePerNight: 150,
+          pricePerNight: 150,
         }),
       });
       assert.equal(superAdminRes.status, 201);
@@ -228,11 +231,12 @@ describe('JWT Authentication & RBAC Authorization Suite', () => {
         method: 'POST',
         headers: bearerHeaders(USERS.ROOM_MANAGER),
         body: JSON.stringify({
+          hotelId: HOTEL_ID,
           number: '102',
           type: RoomType.SUITE,
           floor: 1,
           capacity: 4,
-          ratePerNight: 280,
+          pricePerNight: 280,
         }),
       });
       assert.equal(managerRes.status, 201);
@@ -241,11 +245,12 @@ describe('JWT Authentication & RBAC Authorization Suite', () => {
         method: 'POST',
         headers: bearerHeaders(USERS.HOUSEKEEPING),
         body: JSON.stringify({
+          hotelId: HOTEL_ID,
           number: '103',
           type: RoomType.STANDARD,
           floor: 1,
           capacity: 2,
-          ratePerNight: 95,
+          pricePerNight: 95,
         }),
       });
       assertRfc7807(housekeepingRes, 403, '/api/v1/rooms');
@@ -255,11 +260,12 @@ describe('JWT Authentication & RBAC Authorization Suite', () => {
         method: 'POST',
         headers: bearerHeaders(USERS.GUEST),
         body: JSON.stringify({
+          hotelId: HOTEL_ID,
           number: '104',
           type: RoomType.STANDARD,
           floor: 1,
           capacity: 2,
-          ratePerNight: 95,
+          pricePerNight: 95,
         }),
       });
       assertRfc7807(guestRes, 403, '/api/v1/rooms');
@@ -271,11 +277,12 @@ describe('JWT Authentication & RBAC Authorization Suite', () => {
         method: 'POST',
         headers: bearerHeaders(USERS.SUPER_ADMIN),
         body: JSON.stringify({
+          hotelId: HOTEL_ID,
           number: '201',
           type: RoomType.DELUXE,
           floor: 2,
           capacity: 2,
-          ratePerNight: 165,
+          pricePerNight: 165,
         }),
       });
       const roomId = created.body.id;
@@ -284,10 +291,10 @@ describe('JWT Authentication & RBAC Authorization Suite', () => {
       const hkUpdate = await requestJson<RoomRecord>(`/api/v1/rooms/${roomId}/status`, {
         method: 'PATCH',
         headers: bearerHeaders(USERS.HOUSEKEEPING),
-        body: JSON.stringify({ status: RoomStatus.CLEANING }),
+        body: JSON.stringify({ status: RoomStatus.MAINTENANCE }),
       });
       assert.equal(hkUpdate.status, 200);
-      assert.equal(hkUpdate.body.status, RoomStatus.CLEANING);
+      assert.equal(hkUpdate.body.status, RoomStatus.MAINTENANCE);
       assert.equal(hkUpdate.body.updatedBy, USERS.HOUSEKEEPING.id);
 
       // SUPER_ADMIN (*:*) can also update status

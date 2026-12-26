@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import { validateRequest } from '../../core/middlewares';
 import { IdParamSchema, PaginationQuerySchema } from '../../core/validation';
 import { authenticateJWT } from '../../middlewares/auth.middleware';
 import { authorizeRight } from '../../middlewares/rbac.middleware';
+import { validateSchema } from '../../middlewares/validate-schema.middleware';
 import { RoomsController } from './rooms.controller';
-import { CreateRoomDtoSchema, UpdateRoomStatusDtoSchema } from './rooms.dto';
+import { CreateRoomSchema, UpdateRoomStatusSchema } from './rooms.dto';
 
 export function createRoomsRouter(controller: RoomsController): Router {
   const router = Router();
@@ -13,7 +13,7 @@ export function createRoomsRouter(controller: RoomsController): Router {
     '/',
     authenticateJWT,
     authorizeRight('rooms:create'),
-    validateRequest({ body: CreateRoomDtoSchema }),
+    validateSchema(CreateRoomSchema, 'body'),
     controller.create,
   );
 
@@ -21,7 +21,7 @@ export function createRoomsRouter(controller: RoomsController): Router {
     '/',
     authenticateJWT,
     authorizeRight('rooms:read'),
-    validateRequest({ query: PaginationQuerySchema }),
+    validateSchema(PaginationQuerySchema, 'query'),
     controller.list,
   );
 
@@ -29,7 +29,7 @@ export function createRoomsRouter(controller: RoomsController): Router {
     '/:id',
     authenticateJWT,
     authorizeRight('rooms:read'),
-    validateRequest({ params: IdParamSchema }),
+    validateSchema(IdParamSchema, 'params'),
     controller.getById,
   );
 
@@ -37,7 +37,8 @@ export function createRoomsRouter(controller: RoomsController): Router {
     '/:id/status',
     authenticateJWT,
     authorizeRight('rooms:status_update'),
-    validateRequest({ params: IdParamSchema, body: UpdateRoomStatusDtoSchema }),
+    validateSchema(IdParamSchema, 'params'),
+    validateSchema(UpdateRoomStatusSchema, 'body'),
     controller.updateStatus,
   );
 

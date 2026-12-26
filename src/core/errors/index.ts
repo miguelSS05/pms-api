@@ -4,7 +4,9 @@ export {
   ConflictError,
   ForbiddenError,
   NotFoundError,
+  TooManyRequestsError,
   UnauthorizedError,
+  UnprocessableEntityError,
   ValidationError,
 } from './app.error';
 export {

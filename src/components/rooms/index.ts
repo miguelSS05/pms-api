@@ -1,11 +1,17 @@
 import { Router } from 'express';
 import { RoomsController } from './rooms.controller';
-import { RoomRecord, RoomStatus, RoomType } from './rooms.dto';
+import {
+  CreateRoomSchema,
+  RoomRecord,
+  RoomStatus,
+  RoomType,
+  UpdateRoomStatusSchema,
+} from './rooms.dto';
 import { RoomsRepository } from './rooms.repository';
 import { createRoomsRouter } from './rooms.routes';
 import { RoomsService } from './rooms.service';
 
-export { RoomStatus, RoomType };
+export { CreateRoomSchema, RoomStatus, RoomType, UpdateRoomStatusSchema };
 export type { RoomRecord };
 
 export interface RoomsModule {

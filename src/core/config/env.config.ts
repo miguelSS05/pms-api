@@ -17,12 +17,20 @@ export interface DatabaseConfig {
   closeDelayMs: number;
 }
 
+export interface RateLimitConfig {
+  windowMs: number;
+  globalMax: number;
+  loginMax: number;
+}
+
 export interface AppConfig {
   port: number;
   nodeEnv: string;
   shutdownTimeoutMs: number;
   jwtSecret: string;
   jwtExpiresIn: string;
+  clientOriginWhitelist: string[];
+  rateLimit: RateLimitConfig;
   database: DatabaseConfig;
 }
 
@@ -69,6 +77,16 @@ function parseEngine(raw: string | undefined): DatabaseEngine {
   return raw?.trim().toLowerCase() === 'in-memory' ? 'in-memory' : 'postgres';
 }
 
+function parseWhitelist(raw: string | undefined): string[] {
+  if (!raw || raw.trim().length === 0) {
+    return ['http://localhost:3000', 'http://localhost:5173', 'http://127.0.0.1:3000'];
+  }
+  return raw
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter((origin) => origin.length > 0);
+}
+
 export function loadConfig(): AppConfig {
   return {
     port: parsePositiveInt(process.env['PORT'], 3000, 65535),
@@ -76,6 +94,12 @@ export function loadConfig(): AppConfig {
     shutdownTimeoutMs: parsePositiveInt(process.env['SHUTDOWN_TIMEOUT_MS'], 10_000),
     jwtSecret: process.env['JWT_SECRET'] ?? 'pms-dev-jwt-secret-change-in-production-32chars',
     jwtExpiresIn: process.env['JWT_EXPIRES_IN'] ?? '1h',
+    clientOriginWhitelist: parseWhitelist(process.env['CLIENT_ORIGIN_WHITELIST']),
+    rateLimit: {
+      windowMs: parsePositiveInt(process.env['RATE_LIMIT_WINDOW_MS'], 15 * 60 * 1000),
+      globalMax: parsePositiveInt(process.env['RATE_LIMIT_GLOBAL_MAX'], 100),
+      loginMax: parsePositiveInt(process.env['RATE_LIMIT_LOGIN_MAX'], 5),
+    },
     database: {
       engine: parseEngine(process.env['DB_ENGINE']),
       host: process.env['DB_HOST'] ?? 'localhost',

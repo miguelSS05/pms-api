@@ -1,0 +1,168 @@
+import cors, { CorsOptions } from 'cors';
+import express, { Express, NextFunction, Request, Response } from 'express';
+import { RateLimitRequestHandler } from 'express-rate-limit';
+import helmet from 'helmet';
+import swaggerUi from 'swagger-ui-express';
+import { ApiV1RouterBundle, createApiV1Router } from './api.router';
+import { loadConfig } from './core/config';
+import { DatabaseConnection } from './core/database';
+import { openApiSpec } from './core/docs/swagger';
+import { ForbiddenError } from './core/errors';
+import { errorHandler, notFoundMiddleware, requestLogger } from './core/middlewares';
+import {
+  createGlobalRateLimiter,
+  RateLimiterOverrides,
+} from './middlewares/rate-limit.middleware';
+
+export interface CreateAppOptions {
+  database?: DatabaseConnection;
+  enableRequestLogger?: boolean;
+  globalRateLimit?: RateLimiterOverrides;
+  loginRateLimit?: RateLimiterOverrides;
+}
+
+export interface AppBundle {
+  readonly app: Express;
+  readonly apiV1: ApiV1RouterBundle;
+  readonly database: DatabaseConnection;
+  markShuttingDown(): void;
+}
+
+/**
+ * Construye las opciones CORS con lista blanca dinámica tomada de
+ * process.env.CLIENT_ORIGIN_WHITELIST, credenciales habilitadas y
+ * exposición de cabeceras estándar RateLimit-*.
+ */
+function buildCorsOptions(): CorsOptions {
+  return {
+    origin: (
+      origin: string | undefined,
+      callback: (err: Error | null, allow?: boolean) => void,
+    ): void => {
+      // Permite herramientas CLI (curl, Postman) y llamadas same-origin sin cabecera Origin
+      if (!origin) {
+        callback(null, true);
+        return;
+      }
+
+      const whitelist = loadConfig().clientOriginWhitelist;
+      if (whitelist.includes(origin)) {
+        callback(null, true);
+        return;
+      }
+
+      callback(
+        new ForbiddenError(
+          `Origen CORS '${origin}' bloqueado por la política de lista blanca del servidor.`,
+        ),
+      );
+    },
+    credentials: true,
+    exposedHeaders: [
+      'RateLimit-Limit',
+      'RateLimit-Remaining',
+      'RateLimit-Reset',
+      'RateLimit-Policy',
+      'Retry-After',
+    ],
+  };
+}
+
+/**
+ * Inicializa la aplicación Express con el pipeline defensivo multicapa:
+ * Helmet (HSTS 1 año + subdominios, frameguard DENY, sin X-Powered-By, CSP)
+ * -> CORS dinámico -> RateLimit Global (/api/*) -> Rutas /api/v1 -> ErrorHandler RFC 7807.
+ */
+export function createApp(options: CreateAppOptions = {}): AppBundle {
+  const app: Express = express();
+  const config = loadConfig();
+  const database = options.database ?? new DatabaseConnection(config.database);
+  const enableLogger = options.enableRequestLogger ?? true;
+  let shuttingDown = false;
+
+  // 1. Hardening HTTP con Helmet (deshabilita X-Powered-By, activa HSTS, frameguard y CSP)
+  app.disable('x-powered-by');
+  app.use(
+    helmet({
+      hsts: {
+        maxAge: 31536000,
+        includeSubDomains: true,
+        preload: true,
+      },
+      frameguard: {
+        action: 'deny',
+      },
+      xPoweredBy: false,
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          scriptSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", 'data:'],
+        },
+      },
+    }),
+  );
+
+  // 2. Política CORS con lista blanca dinámica (CLIENT_ORIGIN_WHITELIST) y RateLimit-* expuestas
+  app.use(cors(buildCorsOptions()));
+
+  // 3. Parsers de cuerpo JSON / URL-encoded y observabilidad HTTP
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: false }));
+
+  if (enableLogger) {
+    app.use(requestLogger);
+  }
+
+  // Cierre ordenado de conexiones keep-alive durante Graceful Shutdown
+  app.use((_req: Request, res: Response, next: NextFunction) => {
+    if (shuttingDown) {
+      res.setHeader('Connection', 'close');
+    }
+    next();
+  });
+
+  // Endpoints de infraestructura y documentación viva
+  app.get('/ping', (_req: Request, res: Response) => {
+    res.status(200).type('text/plain').send('pong');
+  });
+
+  app.get('/health', (_req: Request, res: Response) => {
+    res.status(shuttingDown ? 503 : 200).json({
+      status: shuttingDown ? 'shutting_down' : 'ok',
+      database: database.getStatus(),
+    });
+  });
+
+  app.get('/api-docs.json', (_req: Request, res: Response) => {
+    res.status(200).json(openApiSpec);
+  });
+
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+
+  // 4. Rate Limiting Global en todas las rutas /api/* (100 req / 15 min)
+  const globalRateLimiter: RateLimitRequestHandler = createGlobalRateLimiter(
+    options.globalRateLimit,
+  );
+  app.use('/api', globalRateLimiter);
+
+  // 5. Enrutador centralizado versionado (/api/v1)
+  const apiV1 = createApiV1Router({
+    loginRateLimit: options.loginRateLimit,
+  });
+  app.use('/api/v1', apiV1.router);
+
+  // 6. Captura de rutas inexistentes y manejo centralizado RFC 7807
+  app.use(notFoundMiddleware);
+  app.use(errorHandler);
+
+  return {
+    app,
+    apiV1,
+    database,
+    markShuttingDown: (): void => {
+      shuttingDown = true;
+    },
+  };
+}

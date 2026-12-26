@@ -16,12 +16,20 @@ export const openApiSpec: JsonObject = {
   ],
   tags: [
     {
+      name: 'Auth',
+      description: 'User registration and rate-limited JWT login (/api/v1/auth)',
+    },
+    {
       name: 'Users',
       description: 'CRUD operations and soft delete for Users (/api/v1/users)',
     },
     {
       name: 'Rooms',
       description: 'RBAC-protected Room management and status updates (/api/v1/rooms)',
+    },
+    {
+      name: 'Reservations',
+      description: 'RBAC & strict date-validated Reservations (/api/v1/reservations)',
     },
     {
       name: 'Projects',
@@ -81,6 +89,83 @@ export const openApiSpec: JsonObject = {
               },
             },
           },
+        },
+      },
+    },
+    '/api/v1/auth/register': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Register a new account (RFC 5322 email + alphanumeric password >= 8)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              example: {
+                firstName: 'Elena',
+                lastName: 'Ruiz',
+                email: 'elena.ruiz@pms.local',
+                password: 'Password2026',
+              },
+            },
+          },
+        },
+        responses: {
+          '201': { description: 'Account registered successfully' },
+          '409': { $ref: '#/components/responses/ConflictResponse' },
+          '422': { $ref: '#/components/responses/UnprocessableEntityResponse' },
+        },
+      },
+    },
+    '/api/v1/auth/login': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Authenticate and receive HS256 JWT (max 5 attempts / 15 min per IP)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              example: {
+                email: 'admin@uas.edu.mx',
+                password: 'Admin123!',
+              },
+            },
+          },
+        },
+        responses: {
+          '200': { description: 'Authenticated with HS256 JWT' },
+          '401': { $ref: '#/components/responses/UnauthorizedResponse' },
+          '422': { $ref: '#/components/responses/UnprocessableEntityResponse' },
+          '429': { $ref: '#/components/responses/TooManyRequestsResponse' },
+        },
+      },
+    },
+    '/api/v1/reservations': {
+      post: {
+        tags: ['Reservations'],
+        summary: 'Create a reservation (RBAC: reservations:create, checkOutDate > checkInDate)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              example: {
+                hotelId: '550e8400-e29b-41d4-a716-446655440000',
+                roomId: '550e8400-e29b-41d4-a716-446655440101',
+                guestName: 'Elena Ruiz',
+                guestEmail: 'elena.ruiz@pms.local',
+                guestsCount: 2,
+                checkInDate: '2026-07-10T15:00:00Z',
+                checkOutDate: '2026-07-14T11:00:00Z',
+              },
+            },
+          },
+        },
+        responses: {
+          '201': { description: 'Reservation created successfully' },
+          '401': { $ref: '#/components/responses/UnauthorizedResponse' },
+          '403': { $ref: '#/components/responses/ForbiddenResponse' },
+          '422': { $ref: '#/components/responses/UnprocessableEntityResponse' },
+          '429': { $ref: '#/components/responses/TooManyRequestsResponse' },
         },
       },
     },
@@ -694,7 +779,7 @@ export const openApiSpec: JsonObject = {
     schemas: {
       RoomStatus: {
         type: 'string',
-        enum: ['AVAILABLE', 'OCCUPIED', 'CLEANING', 'MAINTENANCE', 'OUT_OF_SERVICE'],
+        enum: ['AVAILABLE', 'OCCUPIED', 'MAINTENANCE'],
       },
       RoomType: {
         type: 'string',
@@ -703,13 +788,15 @@ export const openApiSpec: JsonObject = {
       CreateRoomDto: {
         type: 'object',
         additionalProperties: false,
-        required: ['number', 'type', 'floor', 'capacity', 'ratePerNight'],
+        required: ['hotelId', 'number', 'type', 'floor', 'capacity', 'pricePerNight'],
         properties: {
+          hotelId: { type: 'string', format: 'uuid' },
           number: { type: 'string', minLength: 1, maxLength: 20 },
           type: { $ref: '#/components/schemas/RoomType' },
           floor: { type: 'integer', minimum: 0 },
           capacity: { type: 'integer', minimum: 1 },
-          ratePerNight: { type: 'number', exclusiveMinimum: 0 },
+          pricePerNight: { type: 'number', exclusiveMinimum: 0 },
+          status: { $ref: '#/components/schemas/RoomStatus' },
         },
       },
       UpdateRoomStatusDto: {
@@ -1087,6 +1174,22 @@ export const openApiSpec: JsonObject = {
       },
       ForbiddenResponse: {
         description: 'Forbidden - Insufficient RBAC rights (RFC 7807)',
+        content: {
+          'application/problem+json': {
+            schema: { $ref: '#/components/schemas/ProblemDetails' },
+          },
+        },
+      },
+      UnprocessableEntityResponse: {
+        description: 'Unprocessable Entity - Strict Zod validation / Mass Assignment failure (RFC 7807)',
+        content: {
+          'application/problem+json': {
+            schema: { $ref: '#/components/schemas/ProblemDetails' },
+          },
+        },
+      },
+      TooManyRequestsResponse: {
+        description: 'Too Many Requests - Rate limit exceeded (RFC 7807 + Retry-After)',
         content: {
           'application/problem+json': {
             schema: { $ref: '#/components/schemas/ProblemDetails' },

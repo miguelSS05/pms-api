@@ -1,15 +1,25 @@
 import { Router } from 'express';
+import { AuthModule, createAuthModule } from './components/auth';
 import { createProjectsModule, ProjectsModule } from './components/projects';
+import { createReservationsModule, ReservationsModule } from './components/reservations';
 import { createRoomsModule, RoomsModule } from './components/rooms';
 import { createTasksModule, TaskRecord, TasksModule } from './components/tasks';
 import { createUsersModule, UsersModule } from './components/users';
+import {
+  createLoginRateLimiter,
+  RateLimiterOverrides,
+} from './middlewares/rate-limit.middleware';
+
+export interface ApiV1RouterOptions {
+  loginRateLimit?: RateLimiterOverrides;
+}
 
 export interface ApiV1RouterBundle {
   readonly router: Router;
   resetAllStores(): void;
 }
 
-export function createApiV1Router(): ApiV1RouterBundle {
+export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1RouterBundle {
   let tasksModuleRef: TasksModule | undefined;
 
   const projectsModule: ProjectsModule = createProjectsModule({
@@ -22,15 +32,25 @@ export function createApiV1Router(): ApiV1RouterBundle {
   });
   tasksModuleRef = tasksModule;
 
+  const authModule: AuthModule = createAuthModule({
+    loginRateLimiter: createLoginRateLimiter(options.loginRateLimit),
+  });
   const usersModule: UsersModule = createUsersModule();
   const roomsModule: RoomsModule = createRoomsModule();
+  const reservationsModule: ReservationsModule = createReservationsModule();
 
   const router = Router();
 
   // Strict versioned mounting under /api/v1
   const mountedRoutes: Array<{ name: string; mountPath: string; subRouter: Router }> = [
+    { name: 'AuthModule', mountPath: '/auth', subRouter: authModule.router },
     { name: 'UsersModule', mountPath: '/users', subRouter: usersModule.router },
     { name: 'RoomsModule', mountPath: '/rooms', subRouter: roomsModule.router },
+    {
+      name: 'ReservationsModule',
+      mountPath: '/reservations',
+      subRouter: reservationsModule.router,
+    },
     { name: 'ProjectsModule', mountPath: '/projects', subRouter: projectsModule.router },
     {
       name: 'TasksModule (Nested)',
@@ -48,8 +68,10 @@ export function createApiV1Router(): ApiV1RouterBundle {
   return {
     router,
     resetAllStores: (): void => {
+      authModule.reset();
       usersModule.reset();
       roomsModule.reset();
+      reservationsModule.reset();
       projectsModule.reset();
       tasksModule.reset();
     },

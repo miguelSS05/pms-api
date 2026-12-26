@@ -91,3 +91,26 @@ export class ValidationError extends AppError {
     });
   }
 }
+
+export class UnprocessableEntityError extends AppError {
+  constructor(detail: string, errors: ProblemDetailErrorItem[]) {
+    super({
+      status: 422,
+      type: PROBLEM_TYPES.UNPROCESSABLE_ENTITY,
+      title: 'Unprocessable Entity',
+      detail,
+      errors,
+    });
+  }
+}
+
+export class TooManyRequestsError extends AppError {
+  constructor(detail: string) {
+    super({
+      status: 429,
+      type: PROBLEM_TYPES.TOO_MANY_REQUESTS,
+      title: 'Too Many Requests',
+      detail,
+    });
+  }
+}

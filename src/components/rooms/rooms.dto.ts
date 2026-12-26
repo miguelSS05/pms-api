@@ -1,13 +1,13 @@
 import { z } from 'zod';
 
+/** Estados operativos permitidos para una habitación del PMS. */
 export enum RoomStatus {
   AVAILABLE = 'AVAILABLE',
   OCCUPIED = 'OCCUPIED',
-  CLEANING = 'CLEANING',
   MAINTENANCE = 'MAINTENANCE',
-  OUT_OF_SERVICE = 'OUT_OF_SERVICE',
 }
 
+/** Categorías de habitación soportadas. */
 export enum RoomType {
   STANDARD = 'STANDARD',
   DELUXE = 'DELUXE',
@@ -17,11 +17,12 @@ export enum RoomType {
 
 export interface RoomRecord {
   id: string;
+  hotelId: string;
   number: string;
   type: RoomType;
   floor: number;
   capacity: number;
-  ratePerNight: number;
+  pricePerNight: number;
   status: RoomStatus;
   updatedBy: string | null;
   isActive: boolean;
@@ -29,57 +30,76 @@ export interface RoomRecord {
   updatedAt: string;
 }
 
-export const CreateRoomDtoSchema = z
+/**
+ * Esquema estricto para creación de habitaciones (OWASP API3:2023).
+ * Valida UUID de hotel, estado permitido, precio positivo y rechaza claves no declaradas.
+ */
+export const CreateRoomSchema = z
   .object({
+    hotelId: z
+      .string({
+        required_error: 'hotelId es obligatorio',
+        invalid_type_error: 'hotelId debe ser una cadena UUID',
+      })
+      .uuid('hotelId debe tener un formato UUID válido'),
     number: z
       .string({
-        required_error: 'number is required',
-        invalid_type_error: 'number must be a string',
+        required_error: 'number es obligatorio',
+        invalid_type_error: 'number debe ser una cadena',
       })
       .trim()
-      .min(1, 'number must not be empty')
-      .max(20, 'number must not exceed 20 characters'),
+      .min(1, 'number no puede estar vacío')
+      .max(20, 'number no debe exceder 20 caracteres'),
     type: z.nativeEnum(RoomType, {
       errorMap: () => ({
-        message: 'type must be one of: STANDARD, DELUXE, SUITE, CONFERENCE',
+        message: 'type debe ser uno de: STANDARD, DELUXE, SUITE, CONFERENCE',
       }),
     }),
     floor: z
       .number({
-        required_error: 'floor is required',
-        invalid_type_error: 'floor must be an integer',
+        required_error: 'floor es obligatorio',
+        invalid_type_error: 'floor debe ser un entero',
       })
-      .int('floor must be an integer')
-      .min(0, 'floor must be at least 0')
-      .max(200, 'floor must not exceed 200'),
+      .int('floor debe ser un número entero')
+      .min(0, 'floor debe ser mayor o igual a 0')
+      .max(200, 'floor no debe exceder 200'),
     capacity: z
       .number({
-        required_error: 'capacity is required',
-        invalid_type_error: 'capacity must be an integer',
+        required_error: 'capacity es obligatorio',
+        invalid_type_error: 'capacity debe ser un entero',
       })
-      .int('capacity must be an integer')
-      .min(1, 'capacity must be at least 1')
-      .max(500, 'capacity must not exceed 500'),
-    ratePerNight: z
+      .int('capacity debe ser un número entero')
+      .min(1, 'capacity debe ser al menos 1')
+      .max(500, 'capacity no debe exceder 500'),
+    pricePerNight: z
       .number({
-        required_error: 'ratePerNight is required',
-        invalid_type_error: 'ratePerNight must be a number',
+        required_error: 'pricePerNight es obligatorio',
+        invalid_type_error: 'pricePerNight debe ser un número',
       })
-      .finite('ratePerNight must be a finite number')
-      .gt(0, 'ratePerNight must be greater than 0'),
+      .finite('pricePerNight debe ser un número finito')
+      .positive('pricePerNight debe ser un precio estrictamente positivo (> 0)'),
+    status: z
+      .nativeEnum(RoomStatus, {
+        errorMap: () => ({
+          message: 'status debe ser uno de: AVAILABLE, OCCUPIED, MAINTENANCE',
+        }),
+      })
+      .default(RoomStatus.AVAILABLE),
   })
   .strict();
 
-export const UpdateRoomStatusDtoSchema = z
+/**
+ * Esquema estricto para actualización atómica del estado de una habitación.
+ */
+export const UpdateRoomStatusSchema = z
   .object({
     status: z.nativeEnum(RoomStatus, {
       errorMap: () => ({
-        message:
-          'status must be one of: AVAILABLE, OCCUPIED, CLEANING, MAINTENANCE, OUT_OF_SERVICE',
+        message: 'status debe ser uno de: AVAILABLE, OCCUPIED, MAINTENANCE',
       }),
     }),
   })
   .strict();
 
-export type CreateRoomDto = z.infer<typeof CreateRoomDtoSchema>;
-export type UpdateRoomStatusDto = z.infer<typeof UpdateRoomStatusDtoSchema>;
+export type CreateRoomDto = z.infer<typeof CreateRoomSchema>;
+export type UpdateRoomStatusDto = z.infer<typeof UpdateRoomStatusSchema>;

@@ -65,13 +65,25 @@ pms-api/
 
 ## Endpoints RESTful (`/api/v1`)
 
+### Módulo de Autenticación (`/api/v1/auth`) — Rate Limit Estricto + Zod RFC 5322
+| Método | Ruta | Protección | Descripción |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/auth/register` | `validateSchema(RegisterUserSchema)` | Registra usuario con correo RFC 5322 y contraseña alfanumérica (`>= 8`), rechazando Mass Assignment con HTTP `422` RFC 7807. |
+| `POST` | `/api/v1/auth/login` | `loginRateLimiter` (5/15 min) + `validateSchema(LoginSchema)` | Emite JWT HS256; al superar 5 intentos por IP devuelve HTTP `429` RFC 7807 + `Retry-After`. |
+
+### Módulo de Reservas (`/api/v1/reservations`) — Protegido con JWT + RBAC + `.refine()`
+| Método | Ruta | Permiso RBAC requerido | Descripción |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/reservations` | `reservations:create` | Crea una reserva validando `checkOutDate > checkInDate` y bloqueando Mass Assignment con HTTP `422` RFC 7807. |
+| `GET` | `/api/v1/reservations` | `reservations:read` | Lista reservas paginadas. |
+
 ### Módulo de Habitaciones (`/api/v1/rooms`) — Protegido con JWT + RBAC
 | Método | Ruta | Permiso RBAC requerido | Descripción |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/rooms` | `rooms:create` | Crea una habitación (accesible por `SUPER_ADMIN` `*:*` o roles con `rooms:*` / `rooms:create`). |
+| `POST` | `/api/v1/rooms` | `rooms:create` | Crea una habitación validando UUID de hotel, precio positivo y enum (`AVAILABLE`, `OCCUPIED`, `MAINTENANCE`) con HTTP `422` ante error. |
 | `GET` | `/api/v1/rooms` | `rooms:read` | Lista habitaciones activas con paginación. |
 | `GET` | `/api/v1/rooms/:id` | `rooms:read` | Obtiene el detalle de una habitación activa. |
-| `PATCH` | `/api/v1/rooms/:id/status` | `rooms:status_update` | Actualiza el estado operativo (`AVAILABLE`, `OCCUPIED`, `CLEANING`, `MAINTENANCE`, `OUT_OF_SERVICE`); accesible por `HOUSEKEEPING`. |
+| `PATCH` | `/api/v1/rooms/:id/status` | `rooms:status_update` | Actualiza el estado operativo (`AVAILABLE`, `OCCUPIED`, `MAINTENANCE`); accesible por `HOUSEKEEPING`. |
 
 ### Módulo de Usuarios (`/api/v1/users`)
 | Método | Ruta | Descripción |

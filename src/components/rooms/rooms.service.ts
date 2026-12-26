@@ -25,12 +25,13 @@ export class RoomsService {
     const now = new Date().toISOString();
     const room: RoomRecord = {
       id: randomUUID(),
+      hotelId: dto.hotelId,
       number: dto.number,
       type: dto.type,
       floor: dto.floor,
       capacity: dto.capacity,
-      ratePerNight: dto.ratePerNight,
-      status: RoomStatus.AVAILABLE,
+      pricePerNight: dto.pricePerNight,
+      status: dto.status ?? RoomStatus.AVAILABLE,
       updatedBy: actorId ?? null,
       isActive: true,
       createdAt: now,

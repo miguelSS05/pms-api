@@ -13,7 +13,7 @@
     "seed": "tsx src/database/seeds/run-seed.ts",
     "db:verify": "tsx src/database/verify-db.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/api.test.ts tests/auth-rbac.test.ts"
+    "test": "tsx --test tests/api.test.ts tests/auth-rbac.test.ts tests/security-hardening.test.ts"
   },
   "keywords": [
     "pms",
@@ -31,6 +31,8 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "express-rate-limit": "^8.7.6",
+    "helmet": "^8.3.1",
     "jsonwebtoken": "^9.0.3",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
