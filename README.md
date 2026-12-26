@@ -65,11 +65,19 @@ pms-api/
 
 ## Endpoints RESTful (`/api/v1`)
 
+### Módulo de Habitaciones (`/api/v1/rooms`) — Protegido con JWT + RBAC
+| Método | Ruta | Permiso RBAC requerido | Descripción |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/v1/rooms` | `rooms:create` | Crea una habitación (accesible por `SUPER_ADMIN` `*:*` o roles con `rooms:*` / `rooms:create`). |
+| `GET` | `/api/v1/rooms` | `rooms:read` | Lista habitaciones activas con paginación. |
+| `GET` | `/api/v1/rooms/:id` | `rooms:read` | Obtiene el detalle de una habitación activa. |
+| `PATCH` | `/api/v1/rooms/:id/status` | `rooms:status_update` | Actualiza el estado operativo (`AVAILABLE`, `OCCUPIED`, `CLEANING`, `MAINTENANCE`, `OUT_OF_SERVICE`); accesible por `HOUSEKEEPING`. |
+
 ### Módulo de Usuarios (`/api/v1/users`)
 | Método | Ruta | Descripción |
 | :--- | :--- | :--- |
 | `POST` | `/api/v1/users` | Crea un usuario (`username`, `email`, `password` hasheada con `scrypt`, `roleId`). Devuelve `201 Created` sin exponer contraseña. |
-| `GET` | `/api/v1/users` | Lista usuarios activos con paginación (`?page=1&limit=10`). |
+| `GET` | `/api/v1/users` | **Protegido con `authenticateJWT` + `authorizeRight('users:read')`** (HTTP 403 para `HOUSEKEEPING` y `GUEST`). Lista usuarios activos con paginación (`?page=1&limit=10`). |
 | `GET` | `/api/v1/users/:id` | Obtiene el detalle de un usuario activo (`404` si no existe). |
 | `PUT` | `/api/v1/users/:id` | Actualización completa del usuario previa validación DTO estricta. |
 | `DELETE` | `/api/v1/users/:id` | Eliminación lógica (*Soft Delete*, `isActive: false`). |

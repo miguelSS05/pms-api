@@ -20,6 +20,10 @@ export const openApiSpec: JsonObject = {
       description: 'CRUD operations and soft delete for Users (/api/v1/users)',
     },
     {
+      name: 'Rooms',
+      description: 'RBAC-protected Room management and status updates (/api/v1/rooms)',
+    },
+    {
       name: 'Projects',
       description: 'CRUD operations and soft delete for Projects (/api/v1/projects)',
     },
@@ -117,7 +121,8 @@ export const openApiSpec: JsonObject = {
       },
       get: {
         tags: ['Users'],
-        summary: 'List active users with pagination',
+        summary: 'List active users with pagination (RBAC: users:read)',
+        security: [{ bearerAuth: [] }],
         parameters: [
           { $ref: '#/components/parameters/PageQueryParam' },
           { $ref: '#/components/parameters/LimitQueryParam' },
@@ -132,7 +137,98 @@ export const openApiSpec: JsonObject = {
             },
           },
           '400': { $ref: '#/components/responses/ValidationErrorResponse' },
+          '401': { $ref: '#/components/responses/UnauthorizedResponse' },
+          '403': { $ref: '#/components/responses/ForbiddenResponse' },
           '500': { $ref: '#/components/responses/InternalServerErrorResponse' },
+        },
+      },
+    },
+    '/api/v1/rooms': {
+      post: {
+        tags: ['Rooms'],
+        summary: 'Create a new room (RBAC: rooms:create)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/CreateRoomDto' },
+              example: {
+                number: '101',
+                type: 'DELUXE',
+                floor: 1,
+                capacity: 2,
+                ratePerNight: 149.99,
+              },
+            },
+          },
+        },
+        responses: {
+          '201': {
+            description: 'Room created successfully',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/Room' },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/ValidationErrorResponse' },
+          '401': { $ref: '#/components/responses/UnauthorizedResponse' },
+          '403': { $ref: '#/components/responses/ForbiddenResponse' },
+          '409': { $ref: '#/components/responses/ConflictResponse' },
+          '500': { $ref: '#/components/responses/InternalServerErrorResponse' },
+        },
+      },
+      get: {
+        tags: ['Rooms'],
+        summary: 'List active rooms with pagination (RBAC: rooms:read)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { $ref: '#/components/parameters/PageQueryParam' },
+          { $ref: '#/components/parameters/LimitQueryParam' },
+        ],
+        responses: {
+          '200': {
+            description: 'Paginated list of rooms',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/PaginatedRoomsResponse' },
+              },
+            },
+          },
+          '401': { $ref: '#/components/responses/UnauthorizedResponse' },
+          '403': { $ref: '#/components/responses/ForbiddenResponse' },
+        },
+      },
+    },
+    '/api/v1/rooms/{id}/status': {
+      patch: {
+        tags: ['Rooms'],
+        summary: 'Update room operational status (RBAC: rooms:status_update)',
+        security: [{ bearerAuth: [] }],
+        parameters: [{ $ref: '#/components/parameters/ResourceIdParam' }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/UpdateRoomStatusDto' },
+              example: { status: 'CLEANING' },
+            },
+          },
+        },
+        responses: {
+          '200': {
+            description: 'Room status updated successfully',
+            content: {
+              'application/json': {
+                schema: { $ref: '#/components/schemas/Room' },
+              },
+            },
+          },
+          '400': { $ref: '#/components/responses/ValidationErrorResponse' },
+          '401': { $ref: '#/components/responses/UnauthorizedResponse' },
+          '403': { $ref: '#/components/responses/ForbiddenResponse' },
+          '404': { $ref: '#/components/responses/NotFoundResponse' },
         },
       },
     },
@@ -565,6 +661,13 @@ export const openApiSpec: JsonObject = {
     },
   },
   components: {
+    securitySchemes: {
+      bearerAuth: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+      },
+    },
     parameters: {
       ResourceIdParam: {
         name: 'id',
@@ -589,6 +692,74 @@ export const openApiSpec: JsonObject = {
       },
     },
     schemas: {
+      RoomStatus: {
+        type: 'string',
+        enum: ['AVAILABLE', 'OCCUPIED', 'CLEANING', 'MAINTENANCE', 'OUT_OF_SERVICE'],
+      },
+      RoomType: {
+        type: 'string',
+        enum: ['STANDARD', 'DELUXE', 'SUITE', 'CONFERENCE'],
+      },
+      CreateRoomDto: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['number', 'type', 'floor', 'capacity', 'ratePerNight'],
+        properties: {
+          number: { type: 'string', minLength: 1, maxLength: 20 },
+          type: { $ref: '#/components/schemas/RoomType' },
+          floor: { type: 'integer', minimum: 0 },
+          capacity: { type: 'integer', minimum: 1 },
+          ratePerNight: { type: 'number', exclusiveMinimum: 0 },
+        },
+      },
+      UpdateRoomStatusDto: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['status'],
+        properties: {
+          status: { $ref: '#/components/schemas/RoomStatus' },
+        },
+      },
+      Room: {
+        type: 'object',
+        required: [
+          'id',
+          'number',
+          'type',
+          'floor',
+          'capacity',
+          'ratePerNight',
+          'status',
+          'updatedBy',
+          'isActive',
+          'createdAt',
+          'updatedAt',
+        ],
+        properties: {
+          id: { type: 'string', format: 'uuid' },
+          number: { type: 'string' },
+          type: { $ref: '#/components/schemas/RoomType' },
+          floor: { type: 'integer' },
+          capacity: { type: 'integer' },
+          ratePerNight: { type: 'number' },
+          status: { $ref: '#/components/schemas/RoomStatus' },
+          updatedBy: { type: 'string', nullable: true },
+          isActive: { type: 'boolean' },
+          createdAt: { type: 'string', format: 'date-time' },
+          updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      PaginatedRoomsResponse: {
+        type: 'object',
+        required: ['data', 'meta'],
+        properties: {
+          data: {
+            type: 'array',
+            items: { $ref: '#/components/schemas/Room' },
+          },
+          meta: { $ref: '#/components/schemas/PaginationMeta' },
+        },
+      },
       TaskPriority: {
         type: 'string',
         enum: ['LOW', 'MEDIUM', 'HIGH'],
@@ -906,6 +1077,22 @@ export const openApiSpec: JsonObject = {
       },
     },
     responses: {
+      UnauthorizedResponse: {
+        description: 'Unauthorized - Missing, expired, or invalid JWT (RFC 7807)',
+        content: {
+          'application/problem+json': {
+            schema: { $ref: '#/components/schemas/ProblemDetails' },
+          },
+        },
+      },
+      ForbiddenResponse: {
+        description: 'Forbidden - Insufficient RBAC rights (RFC 7807)',
+        content: {
+          'application/problem+json': {
+            schema: { $ref: '#/components/schemas/ProblemDetails' },
+          },
+        },
+      },
       ValidationErrorResponse: {
         description: 'Bad Request / Validation Error (RFC 7807)',
         content: {

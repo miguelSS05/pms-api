@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { createProjectsModule, ProjectsModule } from './components/projects';
+import { createRoomsModule, RoomsModule } from './components/rooms';
 import { createTasksModule, TaskRecord, TasksModule } from './components/tasks';
 import { createUsersModule, UsersModule } from './components/users';
 
@@ -22,12 +23,14 @@ export function createApiV1Router(): ApiV1RouterBundle {
   tasksModuleRef = tasksModule;
 
   const usersModule: UsersModule = createUsersModule();
+  const roomsModule: RoomsModule = createRoomsModule();
 
   const router = Router();
 
   // Strict versioned mounting under /api/v1
   const mountedRoutes: Array<{ name: string; mountPath: string; subRouter: Router }> = [
     { name: 'UsersModule', mountPath: '/users', subRouter: usersModule.router },
+    { name: 'RoomsModule', mountPath: '/rooms', subRouter: roomsModule.router },
     { name: 'ProjectsModule', mountPath: '/projects', subRouter: projectsModule.router },
     {
       name: 'TasksModule (Nested)',
@@ -46,6 +49,7 @@ export function createApiV1Router(): ApiV1RouterBundle {
     router,
     resetAllStores: (): void => {
       usersModule.reset();
+      roomsModule.reset();
       projectsModule.reset();
       tasksModule.reset();
     },

@@ -25,6 +25,28 @@ export class AppError extends Error {
   }
 }
 
+export class UnauthorizedError extends AppError {
+  constructor(detail: string) {
+    super({
+      status: 401,
+      type: PROBLEM_TYPES.UNAUTHORIZED,
+      title: 'Unauthorized',
+      detail,
+    });
+  }
+}
+
+export class ForbiddenError extends AppError {
+  constructor(detail: string) {
+    super({
+      status: 403,
+      type: PROBLEM_TYPES.FORBIDDEN,
+      title: 'Forbidden',
+      detail,
+    });
+  }
+}
+
 export class NotFoundError extends AppError {
   constructor(detail: string) {
     super({

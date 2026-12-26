@@ -21,6 +21,8 @@ export interface AppConfig {
   port: number;
   nodeEnv: string;
   shutdownTimeoutMs: number;
+  jwtSecret: string;
+  jwtExpiresIn: string;
   database: DatabaseConfig;
 }
 
@@ -72,6 +74,8 @@ export function loadConfig(): AppConfig {
     port: parsePositiveInt(process.env['PORT'], 3000, 65535),
     nodeEnv: process.env['NODE_ENV'] ?? 'development',
     shutdownTimeoutMs: parsePositiveInt(process.env['SHUTDOWN_TIMEOUT_MS'], 10_000),
+    jwtSecret: process.env['JWT_SECRET'] ?? 'pms-dev-jwt-secret-change-in-production-32chars',
+    jwtExpiresIn: process.env['JWT_EXPIRES_IN'] ?? '1h',
     database: {
       engine: parseEngine(process.env['DB_ENGINE']),
       host: process.env['DB_HOST'] ?? 'localhost',

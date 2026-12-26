@@ -15,6 +15,7 @@ import { loadConfig } from '../src/core/config';
 import { AppDataSource, DatabaseConnection } from '../src/core/database';
 import { ProblemDetails } from '../src/core/errors';
 import { PaginatedResponse } from '../src/core/validation';
+import { signAccessToken } from '../src/middlewares/auth.middleware';
 import { createServer, ServerBundle } from '../src/server';
 
 interface JsonFetchResult<T> {
@@ -133,9 +134,16 @@ describe('PMS API - Modular Package-by-Component Architecture & Graceful Shutdow
       });
       assertRfc7807(duplicate, 409, '/api/v1/users');
 
-      // GET paginated list
+      // GET paginated list (protected with authenticateJWT + authorizeRight('users:read'))
+      const adminToken = signAccessToken({
+        id: created.body.id,
+        email: created.body.email,
+        role: 'SUPER_ADMIN',
+        rights: ['*:*'],
+      });
       const list = await requestJson<PaginatedResponse<PublicUser>>(
         '/api/v1/users?page=1&limit=10',
+        { headers: { authorization: `Bearer ${adminToken}` } },
       );
       assert.equal(list.status, 200);
       assert.equal(list.body.data.length, 1);

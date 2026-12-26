@@ -15,6 +15,8 @@ export interface ProblemDetails {
 
 export const PROBLEM_TYPES = {
   VALIDATION_ERROR: 'https://api.pms.local/errors/validation-error',
+  UNAUTHORIZED: 'https://api.pms.local/errors/unauthorized',
+  FORBIDDEN: 'https://api.pms.local/errors/forbidden',
   NOT_FOUND: 'https://api.pms.local/errors/not-found',
   BAD_REQUEST: 'https://api.pms.local/errors/bad-request',
   CONFLICT: 'https://api.pms.local/errors/conflict',
