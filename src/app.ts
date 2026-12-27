@@ -4,9 +4,10 @@ import { RateLimitRequestHandler } from 'express-rate-limit';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 import { ApiV1RouterBundle, createApiV1Router } from './api.router';
+import { createApiV2Router } from './api.v2.router';
 import { loadConfig } from './core/config';
 import { DatabaseConnection } from './core/database';
-import { openApiSpec } from './core/docs/swagger';
+import { loadOpenApiDocument } from './core/docs/openapi.loader';
 import { ForbiddenError } from './core/errors';
 import { errorHandler, notFoundMiddleware, requestLogger } from './core/middlewares';
 import {
@@ -64,6 +65,9 @@ function buildCorsOptions(): CorsOptions {
       'RateLimit-Reset',
       'RateLimit-Policy',
       'Retry-After',
+      'Deprecation',
+      'Sunset',
+      'Link',
     ],
   };
 }
@@ -135,11 +139,19 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
     });
   });
 
-  app.get('/api-docs.json', (_req: Request, res: Response) => {
-    res.status(200).json(openApiSpec);
+  const openApiDocument = loadOpenApiDocument();
+
+  app.get('/api/docs.json', (_req: Request, res: Response) => {
+    res.status(200).json(openApiDocument);
   });
 
-  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiSpec));
+  app.get('/api-docs.json', (_req: Request, res: Response) => {
+    res.status(200).json(openApiDocument);
+  });
+
+  // Documentación interactiva Swagger UI canónica en /api/docs (y alias legado /api-docs)
+  app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
 
   // 4. Rate Limiting Global en todas las rutas /api/* (100 req / 15 min)
   const globalRateLimiter: RateLimitRequestHandler = createGlobalRateLimiter(
@@ -147,11 +159,14 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
   );
   app.use('/api', globalRateLimiter);
 
-  // 5. Enrutador centralizado versionado (/api/v1)
+  // 5. Enrutadores centralizados versionados (/api/v1 y /api/v2)
   const apiV1 = createApiV1Router({
     loginRateLimit: options.loginRateLimit,
   });
+  const apiV2Router = createApiV2Router(apiV1.roomsModule);
+
   app.use('/api/v1', apiV1.router);
+  app.use('/api/v2', apiV2Router);
 
   // 6. Captura de rutas inexistentes y manejo centralizado RFC 7807
   app.use(notFoundMiddleware);

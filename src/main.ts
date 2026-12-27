@@ -16,7 +16,7 @@ async function bootstrap(): Promise<void> {
     console.log(
       `[Server] PMS API listening on http://localhost:${config.port} (env=${config.nodeEnv}, pid=${process.pid})`,
     );
-    console.log(`[Server] Swagger UI available at http://localhost:${config.port}/api-docs`);
+    console.log(`[Server] Swagger UI available at http://localhost:${config.port}/api/docs`);
   });
 
   let isShuttingDown = false;

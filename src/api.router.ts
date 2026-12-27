@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { AuthModule, createAuthModule } from './components/auth';
+import { BookingsModule, createBookingsModule } from './components/bookings';
+import { createGuestsModule, GuestsModule } from './components/guests';
 import { createProjectsModule, ProjectsModule } from './components/projects';
 import { createReservationsModule, ReservationsModule } from './components/reservations';
 import { createRoomsModule, RoomsModule } from './components/rooms';
@@ -16,6 +18,7 @@ export interface ApiV1RouterOptions {
 
 export interface ApiV1RouterBundle {
   readonly router: Router;
+  readonly roomsModule: RoomsModule;
   resetAllStores(): void;
 }
 
@@ -37,6 +40,8 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
   });
   const usersModule: UsersModule = createUsersModule();
   const roomsModule: RoomsModule = createRoomsModule();
+  const bookingsModule: BookingsModule = createBookingsModule();
+  const guestsModule: GuestsModule = createGuestsModule();
   const reservationsModule: ReservationsModule = createReservationsModule();
 
   const router = Router();
@@ -46,6 +51,8 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
     { name: 'AuthModule', mountPath: '/auth', subRouter: authModule.router },
     { name: 'UsersModule', mountPath: '/users', subRouter: usersModule.router },
     { name: 'RoomsModule', mountPath: '/rooms', subRouter: roomsModule.router },
+    { name: 'BookingsModule', mountPath: '/bookings', subRouter: bookingsModule.router },
+    { name: 'GuestsModule', mountPath: '/guests', subRouter: guestsModule.router },
     {
       name: 'ReservationsModule',
       mountPath: '/reservations',
@@ -67,10 +74,13 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
 
   return {
     router,
+    roomsModule,
     resetAllStores: (): void => {
       authModule.reset();
       usersModule.reset();
       roomsModule.reset();
+      bookingsModule.reset();
+      guestsModule.reset();
       reservationsModule.reset();
       projectsModule.reset();
       tasksModule.reset();

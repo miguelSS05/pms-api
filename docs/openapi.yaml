@@ -1,0 +1,1231 @@
+openapi: 3.0.3
+info:
+  title: Project & Property Management System (PMS) API
+  version: 2.4.0
+  description: |
+    API RESTful de Nivel 3 en el Modelo de Madurez de Richardson (HATEOAS / JSON HAL / RFC 8288),
+    con validación estricta Zod (.strict()), autenticación JWT HS256, control RBAC por derechos,
+    hardening HTTP (Helmet/CORS), Rate Limiting segmentado, errores IETF RFC 7807 y versionado con
+    cabeceras de obsolescencia RFC 8594 (`Deprecation` y `Sunset`).
+servers:
+  - url: http://localhost:3000
+    description: Servidor de desarrollo local
+tags:
+  - name: Autenticación
+    description: Registro de cuentas e inicio de sesión JWT HS256 (/api/v1/auth)
+  - name: Habitaciones
+    description: Gestión de habitaciones, affordances HATEOAS y evolución v2 (/api/v1/rooms, /api/v2/rooms)
+  - name: Reservas
+    description: Gestión de reservas con máquina de estados HATEOAS (/api/v1/bookings)
+  - name: Huéspedes
+    description: Gestión CRUD de huéspedes con enlaces hipermedia (/api/v1/guests)
+  - name: Usuarios
+    description: Administración de usuarios internos (/api/v1/users)
+  - name: Proyectos
+    description: Gestión de proyectos (/api/v1/projects)
+  - name: Tareas
+    description: Gestión de tareas (/api/v1/tasks)
+
+paths:
+  /api/v1/auth/register:
+    post:
+      tags: [Autenticación]
+      summary: Registrar un nuevo usuario
+      description: Valida correo RFC 5322, contraseña alfanumérica (>= 8 caracteres) y bloquea Mass Assignment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterUserRequest'
+      responses:
+        '201':
+          description: Usuario registrado exitosamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/auth/login:
+    post:
+      tags: [Autenticación]
+      summary: Iniciar sesión y obtener token JWT HS256
+      description: Protegido con Rate Limiting estricto (máximo 5 intentos por IP cada 15 minutos).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Autenticación exitosa con JWT HS256
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequestsError'
+
+  /api/v1/rooms:
+    post:
+      tags: [Habitaciones]
+      summary: Crear una nueva habitación (RBAC rooms:create)
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoomRequest'
+      responses:
+        '201':
+          description: Habitación creada con controles HATEOAS _links
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    get:
+      tags: [Habitaciones]
+      deprecated: true
+      summary: Listar habitaciones paginadas v1 (Obsoleto — usar /api/v2/rooms)
+      description: |
+        Devuelve habitaciones con paginación navegable HATEOAS (`first`, `prev`, `next`, `last`).
+        Emite cabeceras estándar RFC 8594: `Deprecation: @1761868800` y `Sunset: Sat, 31 Oct 2026 23:59:59 GMT`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Listado paginado de habitaciones v1 con _links HATEOAS
+          headers:
+            Deprecation:
+              description: Marca de tiempo de obsolescencia (RFC 8594)
+              schema:
+                type: string
+                example: '@1761868800'
+            Sunset:
+              description: Fecha límite de retiro definitivo (RFC 8594)
+              schema:
+                type: string
+                example: 'Sat, 31 Oct 2026 23:59:59 GMT'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRoomsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v2/rooms:
+    get:
+      tags: [Habitaciones]
+      summary: Listar habitaciones paginadas v2 con precios desglosados (moneda e impuestos)
+      description: Evolución no disruptiva que sustituye el precio plano por el objeto estructurado `pricing` (moneda, base, tasa e impuesto).
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Listado paginado de habitaciones v2 con desglose fiscal y _links HATEOAS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRoomsV2Response'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/rooms/{id}:
+    get:
+      tags: [Habitaciones]
+      summary: Obtener detalle de una habitación con affordances HATEOAS
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Detalle de habitación con _links dependientes de estado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/rooms/{id}/status:
+    patch:
+      tags: [Habitaciones]
+      summary: Actualizar estado operativo de una habitación (AVAILABLE, OCCUPIED, MAINTENANCE)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateRoomStatusRequest'
+      responses:
+        '200':
+          description: Estado actualizado con nuevos enlaces HATEOAS dinámicos
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/rooms/{id}/checkout:
+    post:
+      tags: [Habitaciones]
+      summary: Ejecutar check-out de una habitación ocupada (OCCUPIED -> AVAILABLE)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Habitación liberada con enlace HATEOAS book habilitado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/v1/rooms/{id}/maintenance/complete:
+    post:
+      tags: [Habitaciones]
+      summary: Finalizar mantenimiento de una habitación (MAINTENANCE -> AVAILABLE)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Mantenimiento finalizado con enlace HATEOAS book habilitado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/v1/bookings:
+    post:
+      tags: [Reservas]
+      summary: Crear una reserva en estado CONFIRMED
+      description: Valida checkOutDate > checkInDate e inyecta enlaces HATEOAS `cancel` y `process_payment`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateBookingRequest'
+      responses:
+        '201':
+          description: Reserva creada con _links dinámicos (cancel y process_payment)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    get:
+      tags: [Reservas]
+      summary: Listar reservas con paginación navegable HATEOAS
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Colección paginada de reservas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedBookingsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/bookings/{id}:
+    get:
+      tags: [Reservas]
+      summary: Consultar una reserva por ID
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Detalle de reserva con enlaces HATEOAS acordes a su estado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    delete:
+      tags: [Reservas]
+      summary: Cancelar una reserva confirmada (CONFIRMED -> CANCELLED)
+      description: Tras cancelar, los enlaces `cancel` y `process_payment` desaparecen dinámicamente.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Reserva cancelada con _links actualizados
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+
+  /api/v1/bookings/{id}/payment:
+    post:
+      tags: [Reservas]
+      summary: Procesar pago y completar una reserva (CONFIRMED -> COMPLETED)
+      description: Al completarse el pago, los enlaces `cancel` y `process_payment` desaparecen dinámicamente.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProcessPaymentRequest'
+      responses:
+        '200':
+          description: Pago procesado y reserva completada
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Booking'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/guests:
+    post:
+      tags: [Huéspedes]
+      summary: Registrar un nuevo huésped
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGuestRequest'
+      responses:
+        '201':
+          description: Huésped registrado con enlaces HATEOAS
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Guest'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '409':
+          $ref: '#/components/responses/ConflictError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    get:
+      tags: [Huéspedes]
+      summary: Listar huéspedes activos con paginación navegable HATEOAS
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Listado paginado de huéspedes
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedGuestsResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /api/v1/guests/{id}:
+    get:
+      tags: [Huéspedes]
+      summary: Obtener detalle de un huésped por ID
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Detalle de huésped
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Guest'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    put:
+      tags: [Huéspedes]
+      summary: Actualizar completamente los datos de un huésped
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateGuestRequest'
+      responses:
+        '200':
+          description: Huésped actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Guest'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Huéspedes]
+      summary: Desactivar lógicamente (Soft Delete) un huésped
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Huésped desactivado (isActive false)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Guest'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/users:
+    post:
+      tags: [Usuarios]
+      summary: Crear un usuario del sistema
+      responses:
+        '201':
+          description: Usuario creado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+    get:
+      tags: [Usuarios]
+      summary: Listar usuarios activos (RBAC users:read)
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/LimitParam'
+      responses:
+        '200':
+          description: Lista paginada de usuarios
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+  /api/v1/users/{id}:
+    put:
+      tags: [Usuarios]
+      summary: Actualizar un usuario
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Usuario actualizado
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+    delete:
+      tags: [Usuarios]
+      summary: Eliminar lógicamente un usuario
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Usuario desactivado
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+  /api/v1/projects:
+    get:
+      tags: [Proyectos]
+      summary: Listar proyectos activos paginados
+      responses:
+        '200':
+          description: Lista paginada de proyectos
+
+  /api/v1/tasks:
+    post:
+      tags: [Tareas]
+      summary: Crear una tarea
+      responses:
+        '201':
+          description: Tarea creada
+
+  /api/v1/tasks/{id}:
+    delete:
+      tags: [Tareas]
+      summary: Eliminar lógicamente una tarea
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: Tarea desactivada
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token JWT firmado con HS256 obtenido en POST /api/v1/auth/login.
+
+  parameters:
+    IdParam:
+      name: id
+      in: path
+      required: true
+      description: Identificador UUID del recurso
+      schema:
+        type: string
+        format: uuid
+    PageParam:
+      name: page
+      in: query
+      required: false
+      description: Número de página (base 1)
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      description: Elementos por página (1 a 100)
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 10
+
+  schemas:
+    HateoasLink:
+      type: object
+      required: [href]
+      properties:
+        href:
+          type: string
+          example: '/api/v1/rooms/550e8400-e29b-41d4-a716-446655440101'
+        method:
+          type: string
+          enum: [GET, POST, PUT, PATCH, DELETE]
+        title:
+          type: string
+
+    HateoasLinksMap:
+      type: object
+      additionalProperties:
+        $ref: '#/components/schemas/HateoasLink'
+
+    PaginationMeta:
+      type: object
+      required: [page, limit, totalItems, totalPages, hasNextPage, hasPreviousPage]
+      properties:
+        page:
+          type: integer
+          example: 2
+        limit:
+          type: integer
+          example: 10
+        totalItems:
+          type: integer
+          example: 35
+        totalPages:
+          type: integer
+          example: 4
+        hasNextPage:
+          type: boolean
+          example: true
+        hasPreviousPage:
+          type: boolean
+          example: true
+
+    User:
+      type: object
+      required: [id, firstName, lastName, email, role, rights, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+          example: Elena
+        lastName:
+          type: string
+          example: Ruiz
+        email:
+          type: string
+          format: email
+          example: admin@uas.edu.mx
+        role:
+          type: string
+          example: SUPER_ADMIN
+        rights:
+          type: array
+          items:
+            type: string
+          example: ['*:*']
+        createdAt:
+          type: string
+          format: date-time
+
+    RegisterUserRequest:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, email, password]
+      properties:
+        firstName:
+          type: string
+          minLength: 2
+          maxLength: 100
+          example: Elena
+        lastName:
+          type: string
+          minLength: 2
+          maxLength: 100
+          example: Ruiz
+        email:
+          type: string
+          format: email
+          example: elena.ruiz@pms.local
+        password:
+          type: string
+          minLength: 8
+          example: Password2026
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: admin@uas.edu.mx
+        password:
+          type: string
+          minLength: 8
+          example: Admin123!
+
+    LoginResponse:
+      type: object
+      required: [accessToken, tokenType, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+          example: Bearer
+        expiresIn:
+          type: string
+          example: 1h
+        user:
+          $ref: '#/components/schemas/User'
+
+    RoomStatus:
+      type: string
+      enum: [AVAILABLE, OCCUPIED, MAINTENANCE]
+
+    RoomType:
+      type: string
+      enum: [STANDARD, DELUXE, SUITE, CONFERENCE]
+
+    CreateRoomRequest:
+      type: object
+      additionalProperties: false
+      required: [hotelId, number, type, floor, capacity, pricePerNight]
+      properties:
+        hotelId:
+          type: string
+          format: uuid
+          example: '550e8400-e29b-41d4-a716-446655440000'
+        number:
+          type: string
+          example: '305'
+        type:
+          $ref: '#/components/schemas/RoomType'
+        floor:
+          type: integer
+          minimum: 0
+          example: 3
+        capacity:
+          type: integer
+          minimum: 1
+          example: 4
+        pricePerNight:
+          type: number
+          exclusiveMinimum: 0
+          example: 299.5
+        status:
+          $ref: '#/components/schemas/RoomStatus'
+
+    UpdateRoomStatusRequest:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/RoomStatus'
+
+    Room:
+      type: object
+      required:
+        - id
+        - hotelId
+        - number
+        - type
+        - floor
+        - capacity
+        - pricePerNight
+        - status
+        - isActive
+        - createdAt
+        - updatedAt
+        - _links
+      properties:
+        id:
+          type: string
+          format: uuid
+        hotelId:
+          type: string
+          format: uuid
+        number:
+          type: string
+        type:
+          $ref: '#/components/schemas/RoomType'
+        floor:
+          type: integer
+        capacity:
+          type: integer
+        pricePerNight:
+          type: number
+        status:
+          $ref: '#/components/schemas/RoomStatus'
+        updatedBy:
+          type: string
+          nullable: true
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        _links:
+          $ref: '#/components/schemas/HateoasLinksMap'
+
+    RoomPricingV2:
+      type: object
+      required: [currency, baseAmount, taxRate, taxAmount, totalAmount]
+      properties:
+        currency:
+          type: string
+          example: USD
+        baseAmount:
+          type: number
+          example: 299.5
+        taxRate:
+          type: number
+          example: 0.16
+        taxAmount:
+          type: number
+          example: 47.92
+        totalAmount:
+          type: number
+          example: 347.42
+
+    RoomV2:
+      type: object
+      required:
+        - id
+        - hotelId
+        - number
+        - type
+        - floor
+        - capacity
+        - status
+        - pricing
+        - isActive
+        - createdAt
+        - updatedAt
+        - _links
+      properties:
+        id:
+          type: string
+          format: uuid
+        hotelId:
+          type: string
+          format: uuid
+        number:
+          type: string
+        type:
+          $ref: '#/components/schemas/RoomType'
+        floor:
+          type: integer
+        capacity:
+          type: integer
+        status:
+          $ref: '#/components/schemas/RoomStatus'
+        pricing:
+          $ref: '#/components/schemas/RoomPricingV2'
+        updatedBy:
+          type: string
+          nullable: true
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        _links:
+          $ref: '#/components/schemas/HateoasLinksMap'
+
+    PaginatedRoomsResponse:
+      type: object
+      required: [data, meta, _links]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Room'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+        _links:
+          $ref: '#/components/schemas/HateoasLinksMap'
+
+    PaginatedRoomsV2Response:
+      type: object
+      required: [data, meta, _links]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoomV2'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+        _links:
+          $ref: '#/components/schemas/HateoasLinksMap'
+
+    BookingStatus:
+      type: string
+      enum: [CONFIRMED, COMPLETED, CANCELLED]
+
+    CreateBookingRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - hotelId
+        - roomId
+        - guestName
+        - guestEmail
+        - guestsCount
+        - totalAmount
+        - checkInDate
+        - checkOutDate
+      properties:
+        hotelId:
+          type: string
+          format: uuid
+          example: '550e8400-e29b-41d4-a716-446655440000'
+        roomId:
+          type: string
+          format: uuid
+          example: '550e8400-e29b-41d4-a716-446655440101'
+        guestId:
+          type: string
+          format: uuid
+          nullable: true
+        guestName:
+          type: string
+          example: Elena Ruiz
+        guestEmail:
+          type: string
+          format: email
+          example: elena.ruiz@pms.local
+        guestsCount:
+          type: integer
+          minimum: 1
+          example: 2
+        totalAmount:
+          type: number
+          exclusiveMinimum: 0
+          example: 599.0
+        checkInDate:
+          type: string
+          format: date-time
+          example: '2026-08-10T15:00:00Z'
+        checkOutDate:
+          type: string
+          format: date-time
+          example: '2026-08-12T11:00:00Z'
+
+    ProcessPaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [method, reference]
+      properties:
+        method:
+          type: string
+          enum: [CARD, TRANSFER, CASH]
+          example: CARD
+        reference:
+          type: string
+          minLength: 4
+          example: TXN-984512
+
+    Booking:
+      type: object
+      required:
+        - id
+        - hotelId
+        - roomId
+        - guestName
+        - guestEmail
+        - guestsCount
+        - checkInDate
+        - checkOutDate
+        - totalAmount
+        - status
+        - createdAt
+        - updatedAt
+        - _links
+      properties:
+        id:
+          type: string
+          format: uuid
+        hotelId:
+          type: string
+          format: uuid
+        roomId:
+          type: string
+          format: uuid
+        guestId:
+          type: string
+          format: uuid
+          nullable: true
+        guestName:
+          type: string
+        guestEmail:
+          type: string
+          format: email
+        guestsCount:
+          type: integer
+        checkInDate:
+          type: string
+          format: date-time
+        checkOutDate:
+          type: string
+          format: date-time
+        totalAmount:
+          type: number
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        paymentReference:
+          type: string
+          nullable: true
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdBy:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        _links:
+          $ref: '#/components/schemas/HateoasLinksMap'
+
+    PaginatedBookingsResponse:
+      type: object
+      required: [data, meta, _links]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Booking'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+        _links:
+          $ref: '#/components/schemas/HateoasLinksMap'
+
+    CreateGuestRequest:
+      type: object
+      additionalProperties: false
+      required: [firstName, lastName, email, documentId]
+      properties:
+        firstName:
+          type: string
+          example: Valeria
+        lastName:
+          type: string
+          example: Castro
+        email:
+          type: string
+          format: email
+          example: valeria.castro@pms.local
+        phone:
+          type: string
+          nullable: true
+          example: '+52 667 123 4567'
+        documentId:
+          type: string
+          example: PAS-8849201
+
+    Guest:
+      type: object
+      required: [id, firstName, lastName, email, documentId, isActive, createdAt, updatedAt, _links]
+      properties:
+        id:
+          type: string
+          format: uuid
+        firstName:
+          type: string
+        lastName:
+          type: string
+        email:
+          type: string
+          format: email
+        phone:
+          type: string
+          nullable: true
+        documentId:
+          type: string
+        isActive:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        _links:
+          $ref: '#/components/schemas/HateoasLinksMap'
+
+    PaginatedGuestsResponse:
+      type: object
+      required: [data, meta, _links]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Guest'
+        meta:
+          $ref: '#/components/schemas/PaginationMeta'
+        _links:
+          $ref: '#/components/schemas/HateoasLinksMap'
+
+    ErrorResponse:
+      type: object
+      description: Payload estándar de error conforme a IETF RFC 7807 (application/problem+json).
+      required: [type, title, status, detail, instance]
+      properties:
+        type:
+          type: string
+          format: uri
+          example: 'https://api.pms.local/errors/unprocessable-entity'
+        title:
+          type: string
+          example: Unprocessable Entity
+        status:
+          type: integer
+          example: 422
+        detail:
+          type: string
+          example: Los datos enviados no cumplen con el esquema de validación requerido.
+        instance:
+          type: string
+          example: '/api/v1/bookings'
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code, message]
+            properties:
+              field:
+                type: string
+              code:
+                type: string
+              message:
+                type: string
+
+  responses:
+    BadRequestError:
+      description: Solicitud malformada (HTTP 400 RFC 7807)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnauthorizedError:
+      description: Token JWT ausente, inválido o expirado (HTTP 401 RFC 7807)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ForbiddenError:
+      description: Privilegios RBAC insuficientes (HTTP 403 RFC 7807)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFoundError:
+      description: Recurso no encontrado (HTTP 404 RFC 7807)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ConflictError:
+      description: Conflicto de estado o unicidad (HTTP 409 RFC 7807)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    ValidationError:
+      description: Error de validación DTO Zod .strict() / .refine() (HTTP 422 RFC 7807)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    TooManyRequestsError:
+      description: Límite de peticiones excedido (HTTP 429 RFC 7807 + Retry-After)
+      headers:
+        Retry-After:
+          description: Segundos de espera sugeridos antes de reintentar
+          schema:
+            type: integer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

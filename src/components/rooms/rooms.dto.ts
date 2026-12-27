@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { HateoasLinks } from '../../core/hateoas';
+import { PaginationMeta } from '../../core/validation';
 
 /** Estados operativos permitidos para una habitación del PMS. */
 export enum RoomStatus {
@@ -28,6 +30,46 @@ export interface RoomRecord {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface RoomResource extends RoomRecord {
+  _links: HateoasLinks;
+}
+
+export interface RoomPricingV2 {
+  currency: 'USD';
+  baseAmount: number;
+  taxRate: number;
+  taxAmount: number;
+  totalAmount: number;
+}
+
+export interface RoomV2Resource {
+  id: string;
+  hotelId: string;
+  number: string;
+  type: RoomType;
+  floor: number;
+  capacity: number;
+  status: RoomStatus;
+  pricing: RoomPricingV2;
+  updatedBy: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  _links: HateoasLinks;
+}
+
+export interface PaginatedRoomsResource {
+  data: RoomResource[];
+  meta: PaginationMeta;
+  _links: HateoasLinks;
+}
+
+export interface PaginatedRoomsV2Resource {
+  data: RoomV2Resource[];
+  meta: PaginationMeta;
+  _links: HateoasLinks;
 }
 
 /**
