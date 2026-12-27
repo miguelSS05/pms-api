@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { BookingEmailDispatcher } from '../../queues';
 import { BookingsController } from './bookings.controller';
 import {
   BookingRecord,
@@ -22,14 +23,20 @@ export {
 };
 export type { BookingRecord, BookingResource, PaginatedBookingsResource };
 
+export interface BookingsModuleOptions {
+  emailDispatcher?: BookingEmailDispatcher;
+}
+
 export interface BookingsModule {
   readonly router: Router;
   reset(): void;
 }
 
-export function createBookingsModule(): BookingsModule {
+export function createBookingsModule(
+  options: BookingsModuleOptions = {},
+): BookingsModule {
   const repository = new BookingsRepository();
-  const service = new BookingsService(repository);
+  const service = new BookingsService(repository, options.emailDispatcher);
   const controller = new BookingsController(service);
   const router = createBookingsRouter(controller);
 

@@ -3,6 +3,7 @@ import express, { Express, NextFunction, Request, Response } from 'express';
 import { RateLimitRequestHandler } from 'express-rate-limit';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
+import { BULL_BOARD_BASE_PATH, createBullBoardRouter } from './admin/bull-board';
 import { ApiV1RouterBundle, createApiV1Router } from './api.router';
 import { createApiV2Router } from './api.v2.router';
 import { loadConfig } from './core/config';
@@ -10,14 +11,19 @@ import { DatabaseConnection } from './core/database';
 import { loadOpenApiDocument } from './core/docs/openapi.loader';
 import { ForbiddenError } from './core/errors';
 import { errorHandler, notFoundMiddleware, requestLogger } from './core/middlewares';
+import { adminPanelAuth } from './middlewares/admin-auth.middleware';
 import {
   createGlobalRateLimiter,
   RateLimiterOverrides,
 } from './middlewares/rate-limit.middleware';
+import { BookingEmailDispatcher, QueueRegistry } from './queues';
 
 export interface CreateAppOptions {
   database?: DatabaseConnection;
   enableRequestLogger?: boolean;
+  enableQueues?: boolean;
+  queueRegistry?: QueueRegistry;
+  bookingEmailDispatcher?: BookingEmailDispatcher;
   globalRateLimit?: RateLimiterOverrides;
   loginRateLimit?: RateLimiterOverrides;
 }
@@ -26,6 +32,7 @@ export interface AppBundle {
   readonly app: Express;
   readonly apiV1: ApiV1RouterBundle;
   readonly database: DatabaseConnection;
+  readonly queueRegistry: QueueRegistry | null;
   markShuttingDown(): void;
 }
 
@@ -153,6 +160,16 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
   app.use('/api/docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
   app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(openApiDocument));
 
+  // Panel administrativo de observabilidad Bull-Board en /api/admin/queues (JWT ADMIN o HTTP Basic)
+  const queuesEnabled = options.enableQueues ?? config.redis.enabled;
+  const queueRegistry: QueueRegistry | null =
+    options.queueRegistry ?? (queuesEnabled ? new QueueRegistry() : null);
+
+  if (queueRegistry) {
+    app.use(BULL_BOARD_BASE_PATH, adminPanelAuth, createBullBoardRouter(queueRegistry));
+    console.log(`[Admin] Bull-Board observability panel mounted at ${BULL_BOARD_BASE_PATH}`);
+  }
+
   // 4. Rate Limiting Global en todas las rutas /api/* (100 req / 15 min)
   const globalRateLimiter: RateLimitRequestHandler = createGlobalRateLimiter(
     options.globalRateLimit,
@@ -162,6 +179,7 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
   // 5. Enrutadores centralizados versionados (/api/v1 y /api/v2)
   const apiV1 = createApiV1Router({
     loginRateLimit: options.loginRateLimit,
+    bookingEmailDispatcher: options.bookingEmailDispatcher ?? queueRegistry ?? undefined,
   });
   const apiV2Router = createApiV2Router(apiV1.roomsModule);
 
@@ -176,6 +194,7 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
     app,
     apiV1,
     database,
+    queueRegistry,
     markShuttingDown: (): void => {
       shuttingDown = true;
     },

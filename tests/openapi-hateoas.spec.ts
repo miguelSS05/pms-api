@@ -36,6 +36,7 @@ describe('OpenAPI 3.0, Swagger UI, HATEOAS (Richardson Nivel 3) y Versionado RFC
     appBundle = createApp({
       database,
       enableRequestLogger: false,
+      enableQueues: false,
       globalRateLimit: { limit: 1000, windowMs: 15 * 60 * 1000 },
     });
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFoundError } from '../../core/errors';
 import { buildPaginationLinks, HateoasLinks } from '../../core/hateoas';
 import { buildPaginatedResponse, PaginationQueryDto } from '../../core/validation';
+import { BookingEmailDispatcher } from '../../queues';
 import {
   BookingRecord,
   BookingResource,
@@ -61,7 +62,10 @@ export function buildBookingLinks(booking: BookingRecord): HateoasLinks {
 }
 
 export class BookingsService {
-  constructor(private readonly repository: BookingsRepository) {}
+  constructor(
+    private readonly repository: BookingsRepository,
+    private readonly emailDispatcher?: BookingEmailDispatcher,
+  ) {}
 
   public createBooking(dto: CreateBookingDto, actorId?: string): BookingResource {
     const now = new Date().toISOString();
@@ -84,7 +88,31 @@ export class BookingsService {
       updatedAt: now,
     };
 
-    return this.toResource(this.repository.save(booking));
+    const saved = this.repository.save(booking);
+
+    // Despacho asíncrono no bloqueante hacia emailQueue (garantiza respuesta HTTP < 30 ms)
+    if (this.emailDispatcher) {
+      void this.emailDispatcher
+        .enqueueBookingConfirmationEmail({
+          bookingId: saved.id,
+          hotelName: 'PMS Grand Hotel',
+          guestName: saved.guestName,
+          guestEmail: saved.guestEmail,
+          roomNumber: saved.roomId.slice(-3).toUpperCase(),
+          checkInDate: saved.checkInDate,
+          checkOutDate: saved.checkOutDate,
+          totalAmount: saved.totalAmount,
+          currency: 'USD',
+        })
+        .catch((error: unknown) => {
+          console.error(
+            `[BookingsService] Asynchronous email enqueue failed for booking '${saved.id}':`,
+            error,
+          );
+        });
+    }
+
+    return this.toResource(saved);
   }
 
   public listBookings(query: PaginationQueryDto): PaginatedBookingsResource {

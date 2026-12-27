@@ -10,13 +10,18 @@ async function bootstrap(): Promise<void> {
 
   await database.connect();
 
-  const { app, markShuttingDown } = createServer({ database });
+  const { app, queueRegistry, markShuttingDown } = createServer({ database });
 
   const httpServer: Server = app.listen(config.port, () => {
     console.log(
       `[Server] PMS API listening on http://localhost:${config.port} (env=${config.nodeEnv}, pid=${process.pid})`,
     );
     console.log(`[Server] Swagger UI available at http://localhost:${config.port}/api/docs`);
+    if (queueRegistry) {
+      console.log(
+        `[Server] Bull-Board Admin UI available at http://localhost:${config.port}/api/admin/queues`,
+      );
+    }
   });
 
   let isShuttingDown = false;
@@ -56,6 +61,10 @@ async function bootstrap(): Promise<void> {
         console.log('[Shutdown] All active HTTP requests completed and HTTP server closed.');
 
         try {
+          if (queueRegistry) {
+            await queueRegistry.closeAll();
+            console.log('[Shutdown] BullMQ queues closed cleanly.');
+          }
           await database.close();
         } catch (dbError: unknown) {
           console.error('[Shutdown] Error while closing database connection pool:', dbError);

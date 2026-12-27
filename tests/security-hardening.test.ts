@@ -66,7 +66,11 @@ describe('Defensive Hardening Suite — Zod 422, Helmet, CORS Whitelist & Rate L
     });
     await database.connect();
 
-    appBundle = createApp({ database, enableRequestLogger: false });
+    appBundle = createApp({
+      database,
+      enableRequestLogger: false,
+      enableQueues: false,
+    });
     adminToken = signAccessToken({
       id: '00000000-0000-4000-8000-000000000001',
       email: 'admin@uas.edu.mx',
@@ -285,6 +289,7 @@ describe('Defensive Hardening Suite — Zod 422, Helmet, CORS Whitelist & Rate L
       const limitedApp = createApp({
         database: db,
         enableRequestLogger: false,
+        enableQueues: false,
         loginRateLimit: { limit: 5, windowMs: 15 * 60 * 1000 },
       });
 
@@ -356,6 +361,7 @@ describe('Defensive Hardening Suite — Zod 422, Helmet, CORS Whitelist & Rate L
       const limitedApp = createApp({
         database: db,
         enableRequestLogger: false,
+        enableQueues: false,
         globalRateLimit: { limit: 3, windowMs: 15 * 60 * 1000 },
       });
 

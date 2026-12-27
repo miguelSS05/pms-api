@@ -74,7 +74,11 @@ describe('PMS API - Modular Package-by-Component Architecture & Graceful Shutdow
     });
     await database.connect();
 
-    serverBundle = createServer({ database, enableRequestLogger: true });
+    serverBundle = createServer({
+      database,
+      enableRequestLogger: true,
+      enableQueues: false,
+    });
 
     await new Promise<void>((resolve) => {
       httpServer = serverBundle.app.listen(0, () => {
@@ -384,6 +388,7 @@ describe('PMS API - Modular Package-by-Component Architecture & Graceful Shutdow
           PORT: String(testPort),
           DB_ENGINE: 'in-memory',
           DB_NAME: 'pms_in_memory',
+          QUEUES_ENABLED: 'false',
           DB_CLOSE_DELAY_MS: '50',
           SHUTDOWN_TIMEOUT_MS: '10000',
         },

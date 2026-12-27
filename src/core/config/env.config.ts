@@ -23,6 +23,18 @@ export interface RateLimitConfig {
   loginMax: number;
 }
 
+export interface RedisConfig {
+  enabled: boolean;
+  host: string;
+  port: number;
+  password: string | undefined;
+}
+
+export interface AdminBasicAuthConfig {
+  username: string;
+  password: string;
+}
+
 export interface AppConfig {
   port: number;
   nodeEnv: string;
@@ -31,6 +43,8 @@ export interface AppConfig {
   jwtExpiresIn: string;
   clientOriginWhitelist: string[];
   rateLimit: RateLimitConfig;
+  redis: RedisConfig;
+  adminAuth: AdminBasicAuthConfig;
   database: DatabaseConfig;
 }
 
@@ -99,6 +113,19 @@ export function loadConfig(): AppConfig {
       windowMs: parsePositiveInt(process.env['RATE_LIMIT_WINDOW_MS'], 15 * 60 * 1000),
       globalMax: parsePositiveInt(process.env['RATE_LIMIT_GLOBAL_MAX'], 100),
       loginMax: parsePositiveInt(process.env['RATE_LIMIT_LOGIN_MAX'], 5),
+    },
+    redis: {
+      enabled: parseBoolean(process.env['QUEUES_ENABLED'], true),
+      host: process.env['REDIS_HOST'] ?? 'localhost',
+      port: parsePositiveInt(process.env['REDIS_PORT'], 6379, 65535),
+      password:
+        process.env['REDIS_PASSWORD'] && process.env['REDIS_PASSWORD'].trim().length > 0
+          ? process.env['REDIS_PASSWORD']
+          : undefined,
+    },
+    adminAuth: {
+      username: process.env['ADMIN_BASIC_USER'] ?? 'admin',
+      password: process.env['ADMIN_BASIC_PASSWORD'] ?? 'Admin123!',
     },
     database: {
       engine: parseEngine(process.env['DB_ENGINE']),

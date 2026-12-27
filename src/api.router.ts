@@ -11,9 +11,11 @@ import {
   createLoginRateLimiter,
   RateLimiterOverrides,
 } from './middlewares/rate-limit.middleware';
+import { BookingEmailDispatcher } from './queues';
 
 export interface ApiV1RouterOptions {
   loginRateLimit?: RateLimiterOverrides;
+  bookingEmailDispatcher?: BookingEmailDispatcher;
 }
 
 export interface ApiV1RouterBundle {
@@ -40,7 +42,9 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
   });
   const usersModule: UsersModule = createUsersModule();
   const roomsModule: RoomsModule = createRoomsModule();
-  const bookingsModule: BookingsModule = createBookingsModule();
+  const bookingsModule: BookingsModule = createBookingsModule({
+    emailDispatcher: options.bookingEmailDispatcher,
+  });
   const guestsModule: GuestsModule = createGuestsModule();
   const reservationsModule: ReservationsModule = createReservationsModule();
 

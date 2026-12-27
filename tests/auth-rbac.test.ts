@@ -105,7 +105,11 @@ describe('JWT Authentication & RBAC Authorization Suite', () => {
     });
     await database.connect();
 
-    serverBundle = createServer({ database, enableRequestLogger: false });
+    serverBundle = createServer({
+      database,
+      enableRequestLogger: false,
+      enableQueues: false,
+    });
 
     await new Promise<void>((resolve) => {
       httpServer = serverBundle.app.listen(0, () => {
