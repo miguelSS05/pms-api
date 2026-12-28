@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictError, NotFoundError } from '../../core/errors';
+import { ConflictError, NotFoundError, ValidationError } from '../../core/errors';
 import { buildPaginationLinks, HateoasLinks } from '../../core/hateoas';
 import { buildPaginatedResponse, PaginationQueryDto } from '../../core/validation';
 import { BookingEmailDispatcher } from '../../queues';
@@ -12,6 +12,31 @@ import {
   ProcessPaymentDto,
 } from './bookings.dto';
 import { BookingsRepository } from './bookings.repository';
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const DEFAULT_TAX_RATE = 0.16;
+const LONG_STAY_NIGHTS_THRESHOLD = 7;
+const LONG_STAY_DISCOUNT_RATE = 0.1;
+
+export interface RateCalculationOptions {
+  taxRate?: number;
+  guestsCount?: number;
+  extraGuestFeePerNight?: number;
+}
+
+export interface RateCalculationResult {
+  nights: number;
+  nightlyRate: number;
+  subtotal: number;
+  extraGuestCharge: number;
+  discount: number;
+  taxAmount: number;
+  totalAmount: number;
+}
+
+function roundCurrency(value: number): number {
+  return Math.round(value * 100) / 100;
+}
 
 /**
  * Construye affordances HATEOAS dinámicos según la máquina de estados de una reserva:
@@ -67,9 +92,157 @@ export class BookingsService {
     private readonly emailDispatcher?: BookingEmailDispatcher,
   ) {}
 
+  /**
+   * Valida las fechas de check-in y check-out, garantizando fechas válidas y que
+   * checkOutDate sea estrictamente posterior a checkInDate. Retorna el número de noches.
+   */
+  public validateStayDates(checkInDate: Date, checkOutDate: Date): number {
+    const startMs = checkInDate.getTime();
+    const endMs = checkOutDate.getTime();
+
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+      throw new ValidationError('Las fechas de check-in y check-out deben ser válidas.', [
+        {
+          field: 'checkInDate',
+          code: 'invalid_date',
+          message: 'Las fechas de check-in y check-out deben ser válidas.',
+        },
+      ]);
+    }
+
+    if (endMs <= startMs) {
+      throw new ValidationError(
+        'La fecha de check-out debe ser estrictamente posterior a la fecha de check-in.',
+        [
+          {
+            field: 'checkOutDate',
+            code: 'invalid_date_range',
+            message:
+              'La fecha de check-out debe ser estrictamente posterior a la fecha de check-in.',
+          },
+        ],
+      );
+    }
+
+    return Math.max(1, Math.ceil((endMs - startMs) / MS_PER_DAY));
+  }
+
+  /**
+   * Calcula el desglose tarifario de la estancia: noches, subtotal, cargo por huéspedes
+   * adicionales (> 2), descuento por estancia prolongada (>= 7 noches, 10%) e IVA (16%).
+   */
+  public calculateRate(
+    checkInDate: Date,
+    checkOutDate: Date,
+    nightlyRate: number,
+    options: RateCalculationOptions = {},
+  ): RateCalculationResult {
+    if (!Number.isFinite(nightlyRate) || nightlyRate <= 0) {
+      throw new ValidationError(
+        'La tarifa por noche debe ser un número finito mayor a cero.',
+        [
+          {
+            field: 'nightlyRate',
+            code: 'invalid_rate',
+            message: 'La tarifa por noche debe ser un número finito mayor a cero.',
+          },
+        ],
+      );
+    }
+
+    const nights = this.validateStayDates(checkInDate, checkOutDate);
+    const taxRate = options.taxRate ?? DEFAULT_TAX_RATE;
+    const guestsCount = options.guestsCount ?? 1;
+    const extraGuestFeePerNight = options.extraGuestFeePerNight ?? 25;
+
+    const subtotal = roundCurrency(nights * nightlyRate);
+    const extraGuests = Math.max(0, guestsCount - 2);
+    const extraGuestCharge = roundCurrency(extraGuests * extraGuestFeePerNight * nights);
+    const grossAmount = subtotal + extraGuestCharge;
+    const discount =
+      nights >= LONG_STAY_NIGHTS_THRESHOLD
+        ? roundCurrency(grossAmount * LONG_STAY_DISCOUNT_RATE)
+        : 0;
+    const taxableBase = roundCurrency(grossAmount - discount);
+    const taxAmount = roundCurrency(taxableBase * taxRate);
+    const totalAmount = roundCurrency(taxableBase + taxAmount);
+
+    return {
+      nights,
+      nightlyRate,
+      subtotal,
+      extraGuestCharge,
+      discount,
+      taxAmount,
+      totalAmount,
+    };
+  }
+
+  /**
+   * Consulta al repositorio (Test Boundary desacoplado) si la habitación cuenta con
+   * disponibilidad sin traslapes para el rango [checkInDate, checkOutDate).
+   */
+  public async checkRoomAvailability(
+    roomId: string,
+    checkInDate: Date,
+    checkOutDate: Date,
+  ): Promise<boolean> {
+    this.validateStayDates(checkInDate, checkOutDate);
+    const overlapping = await this.repository.findOverlappingBookings(
+      roomId,
+      checkInDate,
+      checkOutDate,
+    );
+    return overlapping.length === 0;
+  }
+
+  /**
+   * Caso de uso asíncrono completo de reserva: valida fechas, verifica disponibilidad,
+   * calcula tarifa (si se proporciona nightlyRate) y persiste vía repository.create().
+   */
+  public async reserveRoom(
+    dto: CreateBookingDto,
+    nightlyRate?: number,
+    actorId?: string,
+  ): Promise<BookingResource> {
+    this.validateStayDates(dto.checkInDate, dto.checkOutDate);
+
+    const available = await this.checkRoomAvailability(
+      dto.roomId,
+      dto.checkInDate,
+      dto.checkOutDate,
+    );
+    if (!available) {
+      throw new ConflictError(
+        `La habitación '${dto.roomId}' no está disponible en el rango de fechas solicitado.`,
+      );
+    }
+
+    const totalAmount =
+      nightlyRate !== undefined
+        ? this.calculateRate(dto.checkInDate, dto.checkOutDate, nightlyRate, {
+            guestsCount: dto.guestsCount,
+          }).totalAmount
+        : dto.totalAmount;
+
+    const booking = this.buildBookingRecord({ ...dto, totalAmount }, actorId);
+    const saved = await this.repository.create(booking);
+    this.dispatchConfirmationEmail(saved);
+
+    return this.toResource(saved);
+  }
+
   public createBooking(dto: CreateBookingDto, actorId?: string): BookingResource {
+    this.validateStayDates(dto.checkInDate, dto.checkOutDate);
+    const booking = this.buildBookingRecord(dto, actorId);
+    const saved = this.repository.save(booking);
+    this.dispatchConfirmationEmail(saved);
+    return this.toResource(saved);
+  }
+
+  private buildBookingRecord(dto: CreateBookingDto, actorId?: string): BookingRecord {
     const now = new Date().toISOString();
-    const booking: BookingRecord = {
+    return {
       id: randomUUID(),
       hotelId: dto.hotelId,
       roomId: dto.roomId,
@@ -87,9 +260,9 @@ export class BookingsService {
       createdAt: now,
       updatedAt: now,
     };
+  }
 
-    const saved = this.repository.save(booking);
-
+  private dispatchConfirmationEmail(saved: BookingRecord): void {
     // Despacho asíncrono no bloqueante hacia emailQueue (garantiza respuesta HTTP < 30 ms)
     if (this.emailDispatcher) {
       void this.emailDispatcher
@@ -111,8 +284,6 @@ export class BookingsService {
           );
         });
     }
-
-    return this.toResource(saved);
   }
 
   public listBookings(query: PaginationQueryDto): PaginatedBookingsResource {

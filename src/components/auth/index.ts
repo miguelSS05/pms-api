@@ -2,17 +2,26 @@ import { Router } from 'express';
 import { RateLimitRequestHandler } from 'express-rate-limit';
 import { AuthController } from './auth.controller';
 import {
+  AuthAccountRecord,
+  LoginDto,
   LoginResponse,
   LoginSchema,
   PublicAuthAccount,
+  RegisterUserDto,
   RegisterUserSchema,
 } from './auth.dto';
 import { AuthRepository } from './auth.repository';
 import { createAuthRouter } from './auth.routes';
 import { AuthService } from './auth.service';
 
-export { LoginSchema, RegisterUserSchema };
-export type { LoginResponse, PublicAuthAccount };
+export { AuthController, AuthRepository, AuthService, LoginSchema, RegisterUserSchema };
+export type {
+  AuthAccountRecord,
+  LoginDto,
+  LoginResponse,
+  PublicAuthAccount,
+  RegisterUserDto,
+};
 
 export interface AuthModuleOptions {
   loginRateLimiter?: RateLimitRequestHandler;
@@ -20,6 +29,8 @@ export interface AuthModuleOptions {
 
 export interface AuthModule {
   readonly router: Router;
+  readonly controller: AuthController;
+  readonly service: AuthService;
   reset(): void;
 }
 
@@ -31,6 +42,8 @@ export function createAuthModule(options: AuthModuleOptions = {}): AuthModule {
 
   return {
     router,
+    controller,
+    service,
     reset: (): void => repository.reset(),
   };
 }

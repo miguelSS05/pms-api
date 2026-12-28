@@ -5,23 +5,42 @@ import {
   BookingRecord,
   BookingResource,
   BookingStatus,
+  CreateBookingDto,
   CreateBookingSchema,
   PaginatedBookingsResource,
   PaymentMethod,
+  ProcessPaymentDto,
   ProcessPaymentSchema,
 } from './bookings.dto';
 import { BookingsRepository } from './bookings.repository';
 import { createBookingsRouter } from './bookings.routes';
-import { BookingsService, buildBookingLinks } from './bookings.service';
+import {
+  BookingsService,
+  buildBookingLinks,
+  RateCalculationOptions,
+  RateCalculationResult,
+} from './bookings.service';
 
 export {
+  BookingsController,
+  BookingsRepository,
+  BookingsService,
+  BookingsService as BookingService,
   BookingStatus,
   buildBookingLinks,
   CreateBookingSchema,
   PaymentMethod,
   ProcessPaymentSchema,
 };
-export type { BookingRecord, BookingResource, PaginatedBookingsResource };
+export type {
+  BookingRecord,
+  BookingResource,
+  CreateBookingDto,
+  PaginatedBookingsResource,
+  ProcessPaymentDto,
+  RateCalculationOptions,
+  RateCalculationResult,
+};
 
 export interface BookingsModuleOptions {
   emailDispatcher?: BookingEmailDispatcher;
@@ -29,6 +48,8 @@ export interface BookingsModuleOptions {
 
 export interface BookingsModule {
   readonly router: Router;
+  readonly controller: BookingsController;
+  readonly service: BookingsService;
   reset(): void;
 }
 
@@ -42,6 +63,8 @@ export function createBookingsModule(
 
   return {
     router,
+    controller,
+    service,
     reset: (): void => repository.clear(),
   };
 }

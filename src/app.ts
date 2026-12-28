@@ -1,31 +1,50 @@
 import cors, { CorsOptions } from 'cors';
-import express, { Express, NextFunction, Request, Response } from 'express';
+import express, { Express, NextFunction, Request, Response, Router } from 'express';
 import { RateLimitRequestHandler } from 'express-rate-limit';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 import { BULL_BOARD_BASE_PATH, createBullBoardRouter } from './admin/bull-board';
 import { ApiV1RouterBundle, createApiV1Router } from './api.router';
 import { createApiV2Router } from './api.v2.router';
+import { LoginSchema } from './components/auth';
+import { CreateBookingSchema, ProcessPaymentSchema } from './components/bookings';
 import { loadConfig } from './core/config';
 import { DatabaseConnection } from './core/database';
 import { loadOpenApiDocument } from './core/docs/openapi.loader';
 import { ForbiddenError } from './core/errors';
-import { errorHandler, notFoundMiddleware, requestLogger } from './core/middlewares';
-import { adminPanelAuth } from './middlewares/admin-auth.middleware';
 import {
+  errorHandler,
+  notFoundMiddleware,
+  requestLogger,
+  validateRequest,
+} from './core/middlewares';
+import { IdParamSchema, PaginationQuerySchema } from './core/validation';
+import { adminPanelAuth } from './middlewares/admin-auth.middleware';
+import { authenticateJWT } from './middlewares/auth.middleware';
+import {
+  createBookingsRateLimiter,
   createGlobalRateLimiter,
+  createRateLimitRedisClient,
+  createRedisRateLimitStore,
+  createUsersLoginRateLimiter,
   RateLimiterOverrides,
+  RedisCommandClient,
 } from './middlewares/rate-limit.middleware';
+import { authorizeRight } from './middlewares/rbac.middleware';
 import { BookingEmailDispatcher, QueueRegistry } from './queues';
 
 export interface CreateAppOptions {
   database?: DatabaseConnection;
   enableRequestLogger?: boolean;
   enableQueues?: boolean;
+  enableRedisRateLimit?: boolean;
+  rateLimitRedisClient?: RedisCommandClient;
   queueRegistry?: QueueRegistry;
   bookingEmailDispatcher?: BookingEmailDispatcher;
   globalRateLimit?: RateLimiterOverrides;
   loginRateLimit?: RateLimiterOverrides;
+  usersLoginRateLimit?: RateLimiterOverrides;
+  bookingsRateLimit?: RateLimiterOverrides;
 }
 
 export interface AppBundle {
@@ -33,6 +52,7 @@ export interface AppBundle {
   readonly apiV1: ApiV1RouterBundle;
   readonly database: DatabaseConnection;
   readonly queueRegistry: QueueRegistry | null;
+  readonly rateLimitRedisClient: RedisCommandClient | null;
   markShuttingDown(): void;
 }
 
@@ -170,21 +190,94 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
     console.log(`[Admin] Bull-Board observability panel mounted at ${BULL_BOARD_BASE_PATH}`);
   }
 
+  // Almacén distribuido en Redis (rate-limit-redis) para Hardening OWASP API4
+  const redisRateLimitEnabled = options.enableRedisRateLimit ?? queuesEnabled;
+  const rateLimitRedisClient: RedisCommandClient | null =
+    options.rateLimitRedisClient ??
+    (redisRateLimitEnabled ? createRateLimitRedisClient() : null);
+
+  const buildLimiterOverrides = (
+    prefix: string,
+    overrides: RateLimiterOverrides | undefined,
+  ): RateLimiterOverrides => {
+    if (overrides?.store || !rateLimitRedisClient) {
+      return overrides ?? {};
+    }
+    return {
+      ...overrides,
+      store: createRedisRateLimitStore(prefix, rateLimitRedisClient),
+    };
+  };
+
   // 4. Rate Limiting Global en todas las rutas /api/* (100 req / 15 min)
   const globalRateLimiter: RateLimitRequestHandler = createGlobalRateLimiter(
-    options.globalRateLimit,
+    buildLimiterOverrides('pms:rl:global:', options.globalRateLimit),
   );
   app.use('/api', globalRateLimiter);
 
   // 5. Enrutadores centralizados versionados (/api/v1 y /api/v2)
   const apiV1 = createApiV1Router({
-    loginRateLimit: options.loginRateLimit,
+    loginRateLimit: buildLimiterOverrides('pms:rl:v1-login:', options.loginRateLimit),
     bookingEmailDispatcher: options.bookingEmailDispatcher ?? queueRegistry ?? undefined,
   });
   const apiV2Router = createApiV2Router(apiV1.roomsModule);
 
   app.use('/api/v1', apiV1.router);
   app.use('/api/v2', apiV2Router);
+
+  // 5b. Rutas endurecidas OWASP API4 con rate-limit-redis y validación estricta HTTP 400
+  const usersLoginRateLimiter = createUsersLoginRateLimiter(
+    buildLimiterOverrides('pms:rl:users-login:', options.usersLoginRateLimit),
+  );
+  const bookingsRateLimiter = createBookingsRateLimiter(
+    buildLimiterOverrides('pms:rl:bookings:', options.bookingsRateLimit),
+  );
+
+  app.post(
+    '/api/users/login',
+    usersLoginRateLimiter,
+    validateRequest({ body: LoginSchema }),
+    apiV1.authModule.controller.login,
+  );
+
+  const bookingsApiRouter = Router();
+  bookingsApiRouter.post(
+    '/',
+    authenticateJWT,
+    authorizeRight('bookings:create'),
+    validateRequest({ body: CreateBookingSchema }),
+    apiV1.bookingsModule.controller.create,
+  );
+  bookingsApiRouter.get(
+    '/',
+    authenticateJWT,
+    authorizeRight('bookings:read'),
+    validateRequest({ query: PaginationQuerySchema }),
+    apiV1.bookingsModule.controller.list,
+  );
+  bookingsApiRouter.get(
+    '/:id',
+    authenticateJWT,
+    authorizeRight('bookings:read'),
+    validateRequest({ params: IdParamSchema }),
+    apiV1.bookingsModule.controller.getById,
+  );
+  bookingsApiRouter.delete(
+    '/:id',
+    authenticateJWT,
+    authorizeRight('bookings:cancel'),
+    validateRequest({ params: IdParamSchema }),
+    apiV1.bookingsModule.controller.cancel,
+  );
+  bookingsApiRouter.post(
+    '/:id/payment',
+    authenticateJWT,
+    authorizeRight('bookings:pay'),
+    validateRequest({ params: IdParamSchema, body: ProcessPaymentSchema }),
+    apiV1.bookingsModule.controller.processPayment,
+  );
+
+  app.use('/api/bookings', bookingsRateLimiter, bookingsApiRouter);
 
   // 6. Captura de rutas inexistentes y manejo centralizado RFC 7807
   app.use(notFoundMiddleware);
@@ -195,6 +288,7 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
     apiV1,
     database,
     queueRegistry,
+    rateLimitRedisClient,
     markShuttingDown: (): void => {
       shuttingDown = true;
     },

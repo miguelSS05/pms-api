@@ -20,6 +20,8 @@ export interface ApiV1RouterOptions {
 
 export interface ApiV1RouterBundle {
   readonly router: Router;
+  readonly authModule: AuthModule;
+  readonly bookingsModule: BookingsModule;
   readonly roomsModule: RoomsModule;
   resetAllStores(): void;
 }
@@ -78,6 +80,8 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
 
   return {
     router,
+    authModule,
+    bookingsModule,
     roomsModule,
     resetAllStores: (): void => {
       authModule.reset();

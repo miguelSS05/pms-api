@@ -10,7 +10,9 @@ async function bootstrap(): Promise<void> {
 
   await database.connect();
 
-  const { app, queueRegistry, markShuttingDown } = createServer({ database });
+  const { app, queueRegistry, rateLimitRedisClient, markShuttingDown } = createServer({
+    database,
+  });
 
   const httpServer: Server = app.listen(config.port, () => {
     console.log(
@@ -64,6 +66,10 @@ async function bootstrap(): Promise<void> {
           if (queueRegistry) {
             await queueRegistry.closeAll();
             console.log('[Shutdown] BullMQ queues closed cleanly.');
+          }
+          if (rateLimitRedisClient) {
+            await rateLimitRedisClient.quit();
+            console.log('[Shutdown] Rate-limit Redis client closed cleanly.');
           }
           await database.close();
         } catch (dbError: unknown) {

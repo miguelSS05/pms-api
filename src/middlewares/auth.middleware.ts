@@ -63,6 +63,51 @@ export function signAccessToken(
 }
 
 /**
+ * Verifica criptográficamente un token JWT con restricción estricta a HS256
+ * y retorna los claims del usuario autenticado o lanza UnauthorizedError (HTTP 401).
+ */
+export function verifyAccessToken(token: string): AuthenticatedUser {
+  const { jwtSecret } = loadConfig();
+
+  try {
+    const decoded = jwt.verify(token, jwtSecret, {
+      algorithms: ['HS256'],
+    });
+
+    if (!isAuthenticatedUserPayload(decoded)) {
+      throw new UnauthorizedError(
+        'El payload del token JWT no contiene una estructura de usuario válida.',
+      );
+    }
+
+    return {
+      id: decoded.id,
+      email: decoded.email,
+      role: decoded.role,
+      rights: [...decoded.rights],
+    };
+  } catch (error: unknown) {
+    if (error instanceof UnauthorizedError) {
+      throw error;
+    }
+
+    if (error instanceof TokenExpiredError) {
+      throw new UnauthorizedError('El token JWT ha expirado.');
+    }
+
+    if (error instanceof NotBeforeError) {
+      throw new UnauthorizedError('El token JWT aún no es válido.');
+    }
+
+    if (error instanceof JsonWebTokenError) {
+      throw new UnauthorizedError('Token JWT inválido o firma criptográfica corrupta.');
+    }
+
+    throw new UnauthorizedError('No fue posible verificar las credenciales de autenticación.');
+  }
+}
+
+/**
  * Middleware de autenticación JWT (esquema Bearer, algoritmo HS256 estricto).
  * Extrae el token de Authorization, verifica su firma criptográfica contra JWT_SECRET
  * e inyecta req.user. Ante cualquier anomalía delega UnauthorizedError (RFC 7807 - HTTP 401).
@@ -81,46 +126,10 @@ export function authenticateJWT(req: Request, _res: Response, next: NextFunction
     return;
   }
 
-  const { jwtSecret } = loadConfig();
-
   try {
-    const decoded = jwt.verify(token, jwtSecret, {
-      algorithms: ['HS256'],
-    });
-
-    if (!isAuthenticatedUserPayload(decoded)) {
-      next(
-        new UnauthorizedError(
-          'El payload del token JWT no contiene una estructura de usuario válida.',
-        ),
-      );
-      return;
-    }
-
-    req.user = {
-      id: decoded.id,
-      email: decoded.email,
-      role: decoded.role,
-      rights: [...decoded.rights],
-    };
-
+    req.user = verifyAccessToken(token);
     next();
   } catch (error: unknown) {
-    if (error instanceof TokenExpiredError) {
-      next(new UnauthorizedError('El token JWT ha expirado.'));
-      return;
-    }
-
-    if (error instanceof NotBeforeError) {
-      next(new UnauthorizedError('El token JWT aún no es válido.'));
-      return;
-    }
-
-    if (error instanceof JsonWebTokenError) {
-      next(new UnauthorizedError('Token JWT inválido o firma criptográfica corrupta.'));
-      return;
-    }
-
-    next(new UnauthorizedError('No fue posible verificar las credenciales de autenticación.'));
+    next(error);
   }
 }

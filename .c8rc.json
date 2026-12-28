@@ -1,0 +1,30 @@
+{
+  "include": [
+    "src/app.ts",
+    "src/api.router.ts",
+    "src/components/auth/**/*.ts",
+    "src/components/bookings/**/*.ts",
+    "src/core/config/**/*.ts",
+    "src/core/errors/**/*.ts",
+    "src/core/hateoas/**/*.ts",
+    "src/core/middlewares/**/*.ts",
+    "src/core/validation/**/*.ts",
+    "src/middlewares/**/*.ts"
+  ],
+  "exclude": [
+    "tests/**",
+    "dist/**",
+    "coverage/**",
+    "src/**/*.d.ts",
+    "src/**/*.entity.ts",
+    "src/main.ts",
+    "src/server.ts",
+    "src/database/**",
+    "src/workers/**",
+    "src/queues/**",
+    "src/admin/**"
+  ],
+  "all": false,
+  "clean": true,
+  "report-dir": "coverage"
+}
