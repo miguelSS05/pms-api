@@ -2,11 +2,17 @@ import { Router } from 'express';
 import { AuthModule, createAuthModule } from './components/auth';
 import { BookingsModule, createBookingsModule } from './components/bookings';
 import { createGuestsModule, GuestsModule } from './components/guests';
+import {
+  createPatientsModule,
+  PatientsCachePort,
+  PatientsModule,
+} from './components/patients';
 import { createProjectsModule, ProjectsModule } from './components/projects';
 import { createReservationsModule, ReservationsModule } from './components/reservations';
 import { createRoomsModule, RoomsModule } from './components/rooms';
 import { createTasksModule, TaskRecord, TasksModule } from './components/tasks';
 import { createUsersModule, UsersModule } from './components/users';
+import { DatabaseConnection } from './core/database';
 import {
   createLoginRateLimiter,
   RateLimiterOverrides,
@@ -14,6 +20,8 @@ import {
 import { BookingEmailDispatcher } from './queues';
 
 export interface ApiV1RouterOptions {
+  database?: DatabaseConnection;
+  patientsCache?: PatientsCachePort;
   loginRateLimit?: RateLimiterOverrides;
   bookingEmailDispatcher?: BookingEmailDispatcher;
 }
@@ -22,6 +30,7 @@ export interface ApiV1RouterBundle {
   readonly router: Router;
   readonly authModule: AuthModule;
   readonly bookingsModule: BookingsModule;
+  readonly patientsModule: PatientsModule;
   readonly roomsModule: RoomsModule;
   resetAllStores(): void;
 }
@@ -48,6 +57,10 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
     emailDispatcher: options.bookingEmailDispatcher,
   });
   const guestsModule: GuestsModule = createGuestsModule();
+  const patientsModule: PatientsModule = createPatientsModule({
+    database: options.database,
+    cache: options.patientsCache,
+  });
   const reservationsModule: ReservationsModule = createReservationsModule();
 
   const router = Router();
@@ -59,6 +72,7 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
     { name: 'RoomsModule', mountPath: '/rooms', subRouter: roomsModule.router },
     { name: 'BookingsModule', mountPath: '/bookings', subRouter: bookingsModule.router },
     { name: 'GuestsModule', mountPath: '/guests', subRouter: guestsModule.router },
+    { name: 'PatientsModule', mountPath: '/patients', subRouter: patientsModule.router },
     {
       name: 'ReservationsModule',
       mountPath: '/reservations',
@@ -82,6 +96,7 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
     router,
     authModule,
     bookingsModule,
+    patientsModule,
     roomsModule,
     resetAllStores: (): void => {
       authModule.reset();
@@ -89,6 +104,7 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
       roomsModule.reset();
       bookingsModule.reset();
       guestsModule.reset();
+      patientsModule.reset();
       reservationsModule.reset();
       projectsModule.reset();
       tasksModule.reset();

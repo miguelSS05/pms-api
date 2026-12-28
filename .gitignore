@@ -5,10 +5,13 @@ node_modules/
 dist/
 coverage/
 
-# Environment variables
+# Environment variables (nunca committear secretos planos)
 .env
 .env.local
+.env.docker
 .env.*.local
+!.env.example
+!.env.docker.example
 
 # Logs
 logs/

@@ -2,14 +2,14 @@
   "name": "pms-api",
   "version": "1.0.0",
   "description": "Project Management System (PMS) RESTful API built with Node.js v20 LTS, strict TypeScript, Zod validation, RFC 7807 error handling, and OpenAPI 3.0 / Swagger UI.",
-  "main": "dist/main.js",
+  "main": "dist/server.js",
   "engines": {
     "node": ">=20.0.0"
   },
   "scripts": {
-    "dev": "tsx watch src/main.ts",
+    "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "start": "node dist/main.js",
+    "start": "node dist/server.js",
     "worker": "tsx src/workers/worker.main.ts",
     "worker:start": "node dist/workers/worker.main.js",
     "queue:load": "tsx scripts/simulate-queue-load.ts",

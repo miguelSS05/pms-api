@@ -8,6 +8,7 @@ import { ApiV1RouterBundle, createApiV1Router } from './api.router';
 import { createApiV2Router } from './api.v2.router';
 import { LoginSchema } from './components/auth';
 import { CreateBookingSchema, ProcessPaymentSchema } from './components/bookings';
+import { PatientsCachePort } from './components/patients';
 import { loadConfig } from './core/config';
 import { DatabaseConnection } from './core/database';
 import { loadOpenApiDocument } from './core/docs/openapi.loader';
@@ -215,8 +216,22 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
   );
   app.use('/api', globalRateLimiter);
 
+  // Adaptador de caché Redis AOF para persistencia y lectura cache-aside de pacientes
+  const patientsCache: PatientsCachePort | undefined = rateLimitRedisClient
+    ? {
+        get: async (key: string): Promise<string | null> => {
+          const result = await rateLimitRedisClient.call('GET', key);
+          return typeof result === 'string' ? result : null;
+        },
+        set: async (key: string, value: string): Promise<unknown> =>
+          rateLimitRedisClient.call('SET', key, value),
+      }
+    : undefined;
+
   // 5. Enrutadores centralizados versionados (/api/v1 y /api/v2)
   const apiV1 = createApiV1Router({
+    database,
+    patientsCache,
     loginRateLimit: buildLimiterOverrides('pms:rl:v1-login:', options.loginRateLimit),
     bookingEmailDispatcher: options.bookingEmailDispatcher ?? queueRegistry ?? undefined,
   });
@@ -224,6 +239,7 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
 
   app.use('/api/v1', apiV1.router);
   app.use('/api/v2', apiV2Router);
+  app.use('/api/patients', apiV1.patientsModule.router);
 
   // 5b. Rutas endurecidas OWASP API4 con rate-limit-redis y validación estricta HTTP 400
   const usersLoginRateLimiter = createUsersLoginRateLimiter(

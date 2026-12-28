@@ -372,5 +372,35 @@ describe('Integration | PMS Express Pipeline, HTTP Contracts & OWASP API4 Harden
       expect(unknownRes.status).to.equal(404);
       expect(unknownRes.headers['content-type']).to.include('application/problem+json');
     });
+
+    it('permite registrar y consultar pacientes en /api/v1/patients para persistencia Docker', async () => {
+      const createRes = await request(appBundle.app)
+        .post('/api/v1/patients')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({
+          firstName: 'Valeria',
+          lastName: 'Cardenas',
+          email: 'valeria.cardenas@pms.local',
+          documentId: 'CURP-CARV950412',
+          phone: '+52-667-555-0144',
+          medicalRecordNumber: 'EXP-2026-0042',
+        });
+
+      expect(createRes.status).to.equal(201);
+      expect(createRes.body.id).to.be.a('string');
+      expect(createRes.body.medicalRecordNumber).to.equal('EXP-2026-0042');
+
+      const listRes = await request(appBundle.app)
+        .get('/api/v1/patients')
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(listRes.status).to.equal(200);
+      expect(listRes.body.data).to.have.lengthOf(1);
+
+      const getRes = await request(appBundle.app)
+        .get(`/api/v1/patients/${createRes.body.id as string}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+      expect(getRes.status).to.equal(200);
+      expect(getRes.body.email).to.equal('valeria.cardenas@pms.local');
+    });
   });
 });

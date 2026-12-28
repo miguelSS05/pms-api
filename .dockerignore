@@ -1,0 +1,32 @@
+# Dependencias y artefactos locales
+node_modules
+dist
+coverage
+*.log
+npm-debug.log*
+
+# Control de versiones y entorno IDE
+.git
+.gitignore
+.vscode
+.idea
+
+# Secretos y variables locales (inyectados en runtime por Docker Compose)
+.env
+.env.*
+!.env.example
+!.env.docker.example
+
+# Pruebas, scripts auxiliares y reportes académicos
+tests
+scripts
+docs/*
+!docs/openapi.yaml
+
+# Configuración de herramientas de desarrollo
+.mocharc.json
+.c8rc.json
+jest.config.cjs
+README.md
+docker-compose.yml
+Dockerfile

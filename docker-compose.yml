@@ -1,37 +1,67 @@
 services:
-  postgres:
+  pms-db:
     image: postgres:16-alpine
-    container_name: pms-postgres
+    container_name: pms-db
     restart: unless-stopped
+    env_file:
+      - .env.docker
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pms_db}
+      POSTGRES_USER: ${POSTGRES_USER:-pms_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pms_secure_pass_2026}
     ports:
       - '${DB_PORT:-5432}:5432'
-    environment:
-      POSTGRES_USER: ${DB_USERNAME:-pms_user}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-pms_password}
-      POSTGRES_DB: ${DB_NAME:-pms_db}
     volumes:
-      - pms_postgres_data:/var/lib/postgresql/data
+      - postgres_pms_data:/var/lib/postgresql/data
+    networks:
+      - pms-network
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${DB_USERNAME:-pms_user} -d ${DB_NAME:-pms_db}']
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-pms_user} -d ${POSTGRES_DB:-pms_db}']
       interval: 5s
       timeout: 5s
       retries: 10
 
-  redis:
+  pms-cache:
     image: redis:7-alpine
-    container_name: pms-redis
+    container_name: pms-cache
     restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
     ports:
       - '${REDIS_PORT:-6379}:6379'
-    command: ['redis-server', '--appendonly', 'yes']
     volumes:
-      - pms_redis_data:/data
+      - redis_pms_data:/data
+    networks:
+      - pms-network
     healthcheck:
       test: ['CMD', 'redis-cli', 'ping']
       interval: 5s
       timeout: 3s
       retries: 10
 
+  pms-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    image: pms-backend:latest
+    container_name: pms-api
+    restart: unless-stopped
+    env_file:
+      - .env.docker
+    ports:
+      - '${PORT:-3000}:3000'
+    depends_on:
+      pms-db:
+        condition: service_healthy
+      pms-cache:
+        condition: service_healthy
+    networks:
+      - pms-network
+
 volumes:
-  pms_postgres_data:
-  pms_redis_data:
+  postgres_pms_data:
+  redis_pms_data:
+
+networks:
+  pms-network:
+    driver: bridge

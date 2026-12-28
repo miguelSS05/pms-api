@@ -30,9 +30,8 @@ export function createRateLimitRedisClient(overrides: Partial<RedisConfig> = {})
     host,
     port,
     ...(password ? { password } : {}),
-    maxRetriesPerRequest: 1,
+    maxRetriesPerRequest: 3,
     enableReadyCheck: false,
-    lazyConnect: true,
   });
 
   client.on('error', (error: Error) => {

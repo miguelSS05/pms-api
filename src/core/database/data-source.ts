@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { Comment } from '../../components/comments';
+import { Patient } from '../../components/patients/patients.entity';
 import { Project } from '../../components/projects';
 import { Role } from '../../components/roles';
 import { Task } from '../../components/tasks';
@@ -17,7 +18,7 @@ export function createAppDataSource(config: DatabaseConfig = loadConfig().databa
     database: config.name,
     synchronize: config.synchronize,
     logging: config.logging,
-    entities: [Role, User, Project, Task, Comment],
+    entities: [Role, User, Project, Task, Comment, Patient],
     extra: {
       max: config.poolSize,
     },
