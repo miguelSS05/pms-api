@@ -300,6 +300,9 @@ describe('Integration | PMS Express Pipeline, HTTP Contracts & OWASP API4 Harden
       const fakeRedisClient: RedisCommandClient = {
         call: async (command: string, ...args: string[]): Promise<unknown> => {
           const upper = command.toUpperCase();
+          if (upper === 'PING') {
+            return 'PONG';
+          }
           if (upper === 'SCRIPT' && args[0]?.toUpperCase() === 'LOAD') {
             return 'sha1-mock-increment-script';
           }
@@ -349,6 +352,13 @@ describe('Integration | PMS Express Pipeline, HTTP Contracts & OWASP API4 Harden
         expect(r2.status).to.equal(200);
         expect(r3.status).to.equal(429);
         expect(r3.headers['retry-after']).to.be.a('string');
+
+        const v1Health = await request(redisApp.app).get('/api/v1/health');
+        expect(v1Health.status).to.equal(200);
+        expect(v1Health.body.status).to.equal('ok');
+        expect(v1Health.body.database.connected).to.equal(true);
+        expect(v1Health.body.redis.connected).to.equal(true);
+        expect(v1Health.body.redis.status).to.equal('PONG');
       } finally {
         await fakeRedisClient.quit();
         await isolatedDb.close();

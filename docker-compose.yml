@@ -4,13 +4,17 @@ services:
     container_name: pms-db
     restart: unless-stopped
     env_file:
-      - .env.docker
+      - path: .env.production
+        required: false
+      - path: .env.docker
+        required: false
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-pms_db}
       POSTGRES_USER: ${POSTGRES_USER:-pms_user}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pms_secure_pass_2026}
     ports:
-      - '${DB_PORT:-5432}:5432'
+      # Enlazado únicamente a loopback del host; el tráfico productivo cursa por pms-network
+      - '127.0.0.1:${DB_PORT:-5432}:5432'
     volumes:
       - postgres_pms_data:/var/lib/postgresql/data
     networks:
@@ -27,7 +31,8 @@ services:
     restart: unless-stopped
     command: ['redis-server', '--appendonly', 'yes']
     ports:
-      - '${REDIS_PORT:-6379}:6379'
+      # Enlazado únicamente a loopback del host; aislado de Internet público
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
     volumes:
       - redis_pms_data:/data
     networks:
@@ -47,7 +52,10 @@ services:
     container_name: pms-api
     restart: unless-stopped
     env_file:
-      - .env.docker
+      - path: .env.production
+        required: false
+      - path: .env.docker
+        required: false
     ports:
       - '${PORT:-3000}:3000'
     depends_on:
