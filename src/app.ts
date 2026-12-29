@@ -8,6 +8,7 @@ import { ApiV1RouterBundle, createApiV1Router } from './api.router';
 import { createApiV2Router } from './api.v2.router';
 import { LoginSchema } from './components/auth';
 import { CreateBookingSchema, ProcessPaymentSchema } from './components/bookings';
+import { HealthController } from './components/health';
 import { PatientsCachePort } from './components/patients';
 import { loadConfig } from './core/config';
 import { DatabaseConnection } from './core/database';
@@ -190,69 +191,16 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
     options.rateLimitRedisClient ??
     (redisRateLimitEnabled ? createRateLimitRedisClient() : null);
 
-  // Healthcheck unificado del sistema, PostgreSQL y Redis (/health y /api/v1/health)
-  const healthHandler = async (_req: Request, res: Response): Promise<void> => {
-    const dbStatus = database.getStatus();
-    let dbHealthy = dbStatus.connected;
+  // Controlador de salud Liveness + Readiness (/health y /api/v1/health)
+  const healthController = new HealthController({
+    database,
+    redisClient: rateLimitRedisClient,
+    isShuttingDown: () => shuttingDown,
+    version: '4.2.0',
+  });
 
-    const activeDataSource = database.getDataSource();
-    if (activeDataSource && activeDataSource.isInitialized) {
-      try {
-        await activeDataSource.query('SELECT 1');
-        dbHealthy = true;
-      } catch {
-        dbHealthy = false;
-      }
-    }
-
-    let redisStatus: {
-      enabled: boolean;
-      connected: boolean;
-      status: 'PONG' | 'disabled' | 'disconnected';
-    } = {
-      enabled: Boolean(rateLimitRedisClient),
-      connected: false,
-      status: 'disabled',
-    };
-
-    if (rateLimitRedisClient) {
-      try {
-        const pong = await rateLimitRedisClient.call('PING');
-        const isPong = String(pong).toUpperCase() === 'PONG';
-        redisStatus = {
-          enabled: true,
-          connected: isPong,
-          status: isPong ? 'PONG' : 'disconnected',
-        };
-      } catch {
-        redisStatus = {
-          enabled: true,
-          connected: false,
-          status: 'disconnected',
-        };
-      }
-    }
-
-    const overallHealthy =
-      !shuttingDown && dbHealthy && (!redisStatus.enabled || redisStatus.connected);
-    const statusLabel = shuttingDown ? 'shutting_down' : overallHealthy ? 'ok' : 'degraded';
-
-    res.status(overallHealthy ? 200 : 503).json({
-      status: statusLabel,
-      service: 'pms-api',
-      version: '4.1.0',
-      uptimeSeconds: Math.floor(process.uptime()),
-      timestamp: new Date().toISOString(),
-      database: {
-        ...dbStatus,
-        connected: dbHealthy,
-      },
-      redis: redisStatus,
-    });
-  };
-
-  app.get('/health', healthHandler);
-  app.get('/api/v1/health', healthHandler);
+  app.get('/health', healthController.check);
+  app.get('/api/v1/health', healthController.check);
 
   const buildLimiterOverrides = (
     prefix: string,
