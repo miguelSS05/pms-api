@@ -3,6 +3,7 @@ import { Server } from 'node:http';
 import { AppBundle, createApp, CreateAppOptions } from './app';
 import { loadConfig } from './core/config';
 import { DatabaseConnection } from './core/database';
+import { logger } from './utils/logger.util';
 
 export type CreateServerOptions = CreateAppOptions;
 export type ServerBundle = AppBundle;
@@ -27,15 +28,14 @@ export async function startServer(): Promise<Server> {
   });
 
   const httpServer: Server = app.listen(config.port, '0.0.0.0', () => {
-    console.log(
-      `[Server] PMS API listening on http://0.0.0.0:${config.port} (env=${config.nodeEnv}, pid=${process.pid})`,
-    );
-    console.log(`[Server] Swagger UI available at http://localhost:${config.port}/api/docs`);
-    if (queueRegistry) {
-      console.log(
-        `[Server] Bull-Board Admin UI available at http://localhost:${config.port}/api/admin/queues`,
-      );
-    }
+    logger.info('PMS API server listening', {
+      host: '0.0.0.0',
+      port: config.port,
+      env: config.nodeEnv,
+      pid: process.pid,
+      swaggerUrl: `http://localhost:${config.port}/api/docs`,
+      bullBoardEnabled: Boolean(queueRegistry),
+    });
   });
 
   let isShuttingDown = false;

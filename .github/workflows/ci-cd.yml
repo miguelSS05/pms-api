@@ -1,0 +1,116 @@
+name: PMS API CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  ci-quality-and-security:
+    name: Build, GitLeaks, Lint & Coverage (Node 20 + Postgres 16 + Redis 7)
+    runs-on: ubuntu-22.04
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: pms_test_db
+          POSTGRES_USER: pms_user
+          POSTGRES_PASSWORD: pms_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pms_user -d pms_test_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      PORT: 3000
+      DB_ENGINE: postgres
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_USERNAME: pms_user
+      DB_PASSWORD: pms_ci_password
+      DB_NAME: pms_test_db
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: 6379
+      QUEUES_ENABLED: 'true'
+
+    steps:
+      - name: Checkout Repository (Full History for GitLeaks)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 20.x LTS with npm cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install Dependencies (npm ci)
+        run: npm ci
+
+      - name: Secret Audit with GitLeaks
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/path" \
+            zricethezav/gitleaks:latest detect \
+            --source="/path" \
+            --verbose \
+            --redact
+
+      - name: Lint & Strict TypeScript Analysis
+        run: npm run lint
+
+      - name: Build TypeScript to dist/
+        run: npm run build
+
+      - name: Verify Ephemeral PostgreSQL 16 & Redis 7 Services
+        run: |
+          node -e "
+            const { Client } = require('pg');
+            const Redis = require('ioredis');
+            (async () => {
+              const pg = new Client({
+                host: process.env.DB_HOST,
+                port: Number(process.env.DB_PORT),
+                user: process.env.DB_USERNAME,
+                password: process.env.DB_PASSWORD,
+                database: process.env.DB_NAME,
+              });
+              await pg.connect();
+              const res = await pg.query('SELECT 1 AS ok');
+              await pg.end();
+              const redis = new Redis({ host: process.env.REDIS_HOST, port: Number(process.env.REDIS_PORT) });
+              const pong = await redis.ping();
+              await redis.quit();
+              console.log('CI Services OK -> Postgres:', res.rows[0].ok, '| Redis:', pong);
+              if (res.rows[0].ok !== 1 || pong !== 'PONG') process.exit(1);
+            })().catch((err) => { console.error(err); process.exit(1); });
+          "
+
+      - name: Run Automated Test Suite with Coverage Gate (>70% c8)
+        run: npm run test:coverage
+
+      - name: Upload Coverage Report Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pms-coverage-html
+          path: coverage/
+          retention-days: 7

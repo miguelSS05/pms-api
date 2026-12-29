@@ -9,7 +9,8 @@
     "src/core/hateoas/**/*.ts",
     "src/core/middlewares/**/*.ts",
     "src/core/validation/**/*.ts",
-    "src/middlewares/**/*.ts"
+    "src/middlewares/**/*.ts",
+    "src/utils/**/*.ts"
   ],
   "exclude": [
     "tests/**",

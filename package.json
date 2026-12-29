@@ -16,6 +16,7 @@
     "seed": "tsx src/database/seeds/run-seed.ts",
     "db:verify": "tsx src/database/verify-db.ts",
     "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit && node scripts/lint-check.cjs",
     "test": "mocha",
     "test:coverage": "c8 --check-coverage --lines 70 --branches 70 --functions 70 --reporter=html --reporter=text mocha",
     "test:jest": "jest",
@@ -52,6 +53,7 @@
     "reflect-metadata": "^0.2.2",
     "swagger-ui-express": "^5.0.1",
     "typeorm": "^1.1.4",
+    "winston": "^3.19.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
@@ -73,6 +75,7 @@
     "chai": "^4.5.0",
     "jest": "^30.5.2",
     "mocha": "^12.0.3",
+    "pm2": "^7.1.4",
     "sinon": "^22.1.0",
     "supertest": "^7.3.2",
     "ts-jest": "^29.4.16",
