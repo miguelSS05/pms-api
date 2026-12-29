@@ -1,8 +1,9 @@
 import 'reflect-metadata';
-import { Server } from 'node:http';
+import http, { Server } from 'node:http';
 import { AppBundle, createApp, CreateAppOptions } from './app';
 import { loadConfig } from './core/config';
 import { DatabaseConnection } from './core/database';
+import { WEBSOCKET_PATH, WebSocketGateway } from './gateways';
 import { logger } from './utils/logger.util';
 
 export type CreateServerOptions = CreateAppOptions;
@@ -27,13 +28,18 @@ export async function startServer(): Promise<Server> {
     database,
   });
 
-  const httpServer: Server = app.listen(config.port, '0.0.0.0', () => {
+  const httpServer: Server = http.createServer(app);
+  const wsGateway = WebSocketGateway.getInstance();
+  wsGateway.attach(httpServer, WEBSOCKET_PATH);
+
+  httpServer.listen(config.port, '0.0.0.0', () => {
     logger.info('PMS API server listening', {
       host: '0.0.0.0',
       port: config.port,
       env: config.nodeEnv,
       pid: process.pid,
       swaggerUrl: `http://localhost:${config.port}/api/docs`,
+      wsUrl: `ws://localhost:${config.port}${WEBSOCKET_PATH}`,
       bullBoardEnabled: Boolean(queueRegistry),
     });
   });
@@ -62,7 +68,10 @@ export async function startServer(): Promise<Server> {
 
     forceExitTimer.unref();
 
-    console.log('[Shutdown] Stopping HTTP server from accepting new connections...');
+    console.log('[Shutdown] Stopping HTTP & WebSocket servers from accepting new connections...');
+    void wsGateway.close().catch((wsError: unknown) => {
+      console.error('[Shutdown] Error while closing WebSocketGateway:', wsError);
+    });
     httpServer.close((closeError?: Error) => {
       void (async () => {
         if (closeError) {

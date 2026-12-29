@@ -54,6 +54,7 @@
     "swagger-ui-express": "^5.0.1",
     "typeorm": "^1.1.4",
     "winston": "^3.19.0",
+    "ws": "^8.23.4",
     "zod": "^3.24.2"
   },
   "devDependencies": {
@@ -71,6 +72,7 @@
     "@types/sinon": "^22.0.2",
     "@types/supertest": "^7.2.1",
     "@types/swagger-ui-express": "^4.1.7",
+    "@types/ws": "^8.18.2",
     "c8": "^12.0.0",
     "chai": "^4.5.0",
     "jest": "^30.5.2",

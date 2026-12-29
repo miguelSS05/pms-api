@@ -1,6 +1,7 @@
 import { ConflictError, NotFoundError } from '../../core/errors';
 import { buildPaginationLinks, HateoasLinks } from '../../core/hateoas';
 import { buildPaginatedResponse, PaginationQueryDto } from '../../core/validation';
+import { WebSocketGateway } from '../../gateways';
 import {
   CreatePatientDto,
   PaginatedPatientsResource,
@@ -55,7 +56,11 @@ export class PatientsService {
     const created = await this.repository.create(dto);
     await this.writePatientCache(created);
 
-    return this.toResource(created, false);
+    const resource = this.toResource(created, false);
+    // Notificación instantánea en tiempo real vía WebSocket (RFC 6455) a clientes conectados
+    WebSocketGateway.getInstance().broadcast('patient_admitted', resource);
+
+    return resource;
   }
 
   public async listPatients(query: PaginationQueryDto): Promise<PaginatedPatientsResource> {

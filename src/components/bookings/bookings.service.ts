@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ConflictError, NotFoundError, ValidationError } from '../../core/errors';
 import { buildPaginationLinks, HateoasLinks } from '../../core/hateoas';
 import { buildPaginatedResponse, PaginationQueryDto } from '../../core/validation';
+import { WebSocketGateway } from '../../gateways';
 import { BookingEmailDispatcher } from '../../queues';
 import {
   BookingRecord,
@@ -320,7 +321,9 @@ export class BookingsService {
       updatedAt: new Date().toISOString(),
     };
 
-    return this.toResource(this.repository.save(updated));
+    const resource = this.toResource(this.repository.save(updated));
+    WebSocketGateway.getInstance().broadcast('appointment_updated', resource);
+    return resource;
   }
 
   public processPayment(id: string, dto: ProcessPaymentDto): BookingResource {
@@ -340,7 +343,9 @@ export class BookingsService {
       updatedAt: now,
     };
 
-    return this.toResource(this.repository.save(updated));
+    const resource = this.toResource(this.repository.save(updated));
+    WebSocketGateway.getInstance().broadcast('appointment_updated', resource);
+    return resource;
   }
 
   private findOrThrow(id: string): BookingRecord {

@@ -4,11 +4,13 @@
     "src/api.router.ts",
     "src/components/auth/**/*.ts",
     "src/components/bookings/**/*.ts",
+    "src/components/health/**/*.ts",
     "src/core/config/**/*.ts",
     "src/core/errors/**/*.ts",
     "src/core/hateoas/**/*.ts",
     "src/core/middlewares/**/*.ts",
     "src/core/validation/**/*.ts",
+    "src/gateways/**/*.ts",
     "src/middlewares/**/*.ts",
     "src/utils/**/*.ts"
   ],
