@@ -30,7 +30,7 @@ export async function startServer(): Promise<Server> {
 
   const httpServer: Server = http.createServer(app);
   const wsGateway = WebSocketGateway.getInstance();
-  wsGateway.attach(httpServer, WEBSOCKET_PATH);
+  wsGateway.attach(httpServer);
 
   httpServer.listen(config.port, '0.0.0.0', () => {
     logger.info('PMS API server listening', {

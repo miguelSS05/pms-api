@@ -1,224 +1,140 @@
-# Project Management System API (PMS)
+# PMS API — Patient & Project Management System (`v5.0.0-pms-production-ready`)
 
-API RESTful modular para la gestión de **Usuarios**, **Proyectos** y **Tareas** construida con **Node.js v20 LTS** y **TypeScript en modo estricto**.  
-Organizada bajo el patrón **Package by Component**, con enrutador centralizado versionado (`/api/v1`), validación estricta con **Zod** (mitigación OWASP API3:2023), manejo de errores bajo **IETF RFC 7807**, observabilidad mediante `requestLogger`, documentación interactiva **OpenAPI 3.0 / Swagger UI** y protocolo completo de **Apagado Seguro (*Graceful Shutdown*)**.
+![Node.js](https://img.shields.io/badge/Node.js-20.x%20LTS-339933?logo=node.js&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.7%20Strict-3178C6?logo=typescript&logoColor=white)
+![Coverage](https://img.shields.io/badge/Coverage-%E2%89%A580%25%20c8-brightgreen)
+![Docker](https://img.shields.io/badge/Docker-Multi--Stage%20Alpine-2496ED?logo=docker&logoColor=white)
+![AWS EC2](https://img.shields.io/badge/Cloud-AWS%20EC2-FF9900?logo=amazon-aws&logoColor=white)
+![Release](https://img.shields.io/badge/Release-v5.0.0--pms--production--ready-1B365D)
 
----
-
-## Características Principales
-
-- **Arquitectura Modular por Componentes (*Package by Component*)**: Cada dominio (`users`, `projects`, `tasks`) agrupa sus rutas, controladores, servicios, DTOs y repositorios en `src/components/<dominio>/` y expone únicamente un archivo `index.ts` público que encapsula sus clases internas.
-- **Enrutador Centralizado y Versionado (`/api/v1`)**: `src/api.router.ts` monta estrictamente los submódulos `/api/v1/users`, `/api/v1/projects` y `/api/v1/tasks` con soporte completo para `GET`, `POST`, `PUT` y `DELETE` (además de `PATCH /api/v1/tasks/:id/status` y rutas anidadas `/api/v1/projects/:id/tasks`).
-- **Protocolo de Apagado Seguro (*Graceful Shutdown*)**: `src/main.ts` captura `SIGINT` y `SIGTERM`, deja de aceptar nuevas conexiones mediante `server.close()`, finaliza las solicitudes HTTP en curso, cierra el pool de conexiones en `src/core/database/`, registra un temporizador de seguridad de 10 segundos con `.unref()` (`process.exit(1)` ante bloqueo) y finaliza limpiamente con `process.exit(0)`.
-- **TypeScript Estricto (`"strict": true`)**: Cero usos de `any` implícito o explícito; compilación limpia a `dist/`.
-- **Validación Zod `.strict()` (OWASP API3:2023)**: Rechaza campos no autorizados (*Mass Assignment*) en `body`, `query` y `params`.
-- **Errores IETF RFC 7807**: Respuestas `application/problem+json` homogéneas con `type`, `title`, `status`, `detail`, `instance` y `errors`.
-- **Swagger UI Operativo**: Disponible en `http://localhost:3000/api-docs` y especificación JSON en `/api-docs.json`.
+Backend RESTful y de eventos en tiempo real de grado productivo construido con **Node.js 20 LTS**, **TypeScript Estricto** (`"strict": true`, cero usos de `any`), **Clean Architecture**, **PostgreSQL 16 (TypeORM)**, **Redis 7 (AOF, BullMQ y Rate Limiting OWASP API4)**, **WebSockets (RFC 6455)** con *Heartbeat* cada 30 s, **Winston JSON Logger**, **PM2 Cluster Mode**, **OpenAPI 3.0 / Swagger UI** y **CI/CD automatizado en GitHub Actions**.
 
 ---
 
-## Estructura de Directorios
+## 1. Arquitectura del Sistema (Diagrama C4 — Contenedores)
+
+```mermaid
+flowchart TB
+    Client["Clientes Web / Postman / Mobile"] -->|HTTP REST :3000| API
+    Client <-->|WebSocket RFC 6455 /ws/notifications| WS
+
+    subgraph AWS["AWS EC2 (Ubuntu LTS · Docker Engine 26+ · Red Bridge pms-network)"]
+        subgraph APP["pms-api (pms-backend:v5.0.0 · Node.js 20 Alpine · USER node)"]
+            API["Express Pipeline\nHelmet -> CORS -> rate-limit-redis -> JWT -> RBAC -> Zod"]
+            WS["WebSocketGateway (Singleton)\n/ws/notifications · Heartbeat 30s · Broadcasting"]
+            CLEAN["Clean Architecture Core\ndomain/ -> application/ -> infrastructure/ -> presentation/"]
+            OBS["Observabilidad\nGET /api/v1/health (Liveness/Readiness) · Winston JSON · /api/docs"]
+            API --> CLEAN
+            CLEAN --> WS
+        end
+
+        DB[("pms-db\nPostgreSQL 16 Alpine\nVolumen: postgres_pms_data")]
+        REDIS[("pms-cache\nRedis 7 Alpine (AOF)\nVolumen: redis_pms_data")]
+
+        APP -->|TypeORM / SQL| DB
+        APP -->|Cache AOF / BullMQ / RateLimit| REDIS
+    end
+```
+
+### Arquitectura Limpia (Clean Architecture — Capas y Dependencias UML)
+
+```mermaid
+classDiagram
+    class Presentation_HTTP {
+      +clinical-appointments.routes.ts
+      +Zod .strict() DTO Validation
+      +JWT & RBAC Middlewares
+    }
+    class Application_UseCases {
+      +AdmitPatientUseCase
+      +ScheduleAppointmentUseCase
+    }
+    class Domain_Pure {
+      +ClinicalPatient
+      +ClinicalAppointment
+      +ClinicalPatientRepositoryPort
+      +ClinicalAppointmentRepositoryPort
+      +RealtimeNotifierPort
+    }
+    class Infrastructure_Adapters {
+      +InMemoryClinicalPatientRepository
+      +InMemoryClinicalAppointmentRepository
+      +WebSocketRealtimeNotifierAdapter
+    }
+
+    Presentation_HTTP --> Application_UseCases
+    Application_UseCases --> Domain_Pure
+    Infrastructure_Adapters ..|> Domain_Pure : implements ports
+```
 
 ```text
-pms-api/
-├── src/
-│   ├── components/                  # Dominios encapsulados (Package by Component)
-│   │   ├── users/
-│   │   │   ├── users.routes.ts
-│   │   │   ├── users.controller.ts
-│   │   │   ├── users.service.ts
-│   │   │   ├── users.dto.ts
-│   │   │   ├── users.repository.ts
-│   │   │   └── index.ts             # Punto de entrada público del componente
-│   │   ├── projects/
-│   │   │   ├── projects.routes.ts
-│   │   │   ├── projects.controller.ts
-│   │   │   ├── projects.service.ts
-│   │   │   ├── projects.dto.ts
-│   │   │   ├── projects.repository.ts
-│   │   │   └── index.ts             # Punto de entrada público del componente
-│   │   └── tasks/
-│   │       ├── tasks.routes.ts
-│   │       ├── tasks.controller.ts
-│   │       ├── tasks.service.ts
-│   │       ├── tasks.dto.ts
-│   │       ├── tasks.repository.ts
-│   │       └── index.ts             # Punto de entrada público del componente
-│   ├── core/                        # Infraestructura transversal
-│   │   ├── config/                  # Configuración tipada de entorno y puertos
-│   │   ├── database/                # Simulación de ciclo de vida del pool de BD
-│   │   ├── docs/                    # Especificación OpenAPI 3.0.3 (Swagger)
-│   │   ├── errors/                  # AppError, NotFoundError, ConflictError, RFC 7807
-│   │   ├── middlewares/             # requestLogger, validateRequest, notFound, errorHandler
-│   │   └── validation/              # Esquemas compartidos de fecha ISO y paginación
-│   ├── api.router.ts                # Enrutador global versionado (/api/v1)
-│   ├── server.ts                    # Fábrica de aplicación Express y middlewares globales
-│   └── main.ts                      # Punto de entrada y protocolo Graceful Shutdown
-├── tests/
-│   └── api.test.ts                  # Pruebas de integración, CRUD y Graceful Shutdown
-├── .env.example
-├── package.json
-└── tsconfig.json
+src/
+├── domain/                 # Entidades puras, invariantes, errores y puertos (0 dependencias externas)
+├── application/            # Casos de uso puros (AdmitPatientUseCase, ScheduleAppointmentUseCase)
+├── infrastructure/         # Adaptadores de persistencia y notificador WebSocket
+├── presentation/           # Controladores y rutas Express (/api/v1/appointments)
+├── gateways/               # WebSocketGateway Singleton (/ws/notifications, Heartbeat 30s)
+├── components/             # Módulos cohesivos (auth, patients, bookings, rooms, guests, health, users...)
+├── middlewares/            # JWT HS256, RBAC comodines, Helmet/CORS, rate-limit-redis, Zod 422
+├── queues/ & workers/      # BullMQ (emailQueue, reportsQueue, DLQ) y Nodemailer Ethereal
+├── utils/                  # Logger estructurado JSON con Winston (logs/error.log, logs/combined.log)
+└── server.ts               # http.createServer(app) + WebSocketGateway + Graceful Shutdown
 ```
 
 ---
 
-## Endpoints RESTful (`/api/v1`)
+## 2. Catálogo de Endpoints, WebSockets y Documentación
 
-### Módulo de Autenticación (`/api/v1/auth`) — Rate Limit Estricto + Zod RFC 5322
-| Método | Ruta | Protección | Descripción |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/auth/register` | `validateSchema(RegisterUserSchema)` | Registra usuario con correo RFC 5322 y contraseña alfanumérica (`>= 8`), rechazando Mass Assignment con HTTP `422` RFC 7807. |
-| `POST` | `/api/v1/auth/login` | `loginRateLimiter` (5/15 min) + `validateSchema(LoginSchema)` | Emite JWT HS256; al superar 5 intentos por IP devuelve HTTP `429` RFC 7807 + `Retry-After`. |
-
-### Módulo de Reservas (`/api/v1/reservations`) — Protegido con JWT + RBAC + `.refine()`
-| Método | Ruta | Permiso RBAC requerido | Descripción |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/reservations` | `reservations:create` | Crea una reserva validando `checkOutDate > checkInDate` y bloqueando Mass Assignment con HTTP `422` RFC 7807. |
-| `GET` | `/api/v1/reservations` | `reservations:read` | Lista reservas paginadas. |
-
-### Módulo de Habitaciones (`/api/v1/rooms`) — Protegido con JWT + RBAC
-| Método | Ruta | Permiso RBAC requerido | Descripción |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/rooms` | `rooms:create` | Crea una habitación validando UUID de hotel, precio positivo y enum (`AVAILABLE`, `OCCUPIED`, `MAINTENANCE`) con HTTP `422` ante error. |
-| `GET` | `/api/v1/rooms` | `rooms:read` | Lista habitaciones activas con paginación. |
-| `GET` | `/api/v1/rooms/:id` | `rooms:read` | Obtiene el detalle de una habitación activa. |
-| `PATCH` | `/api/v1/rooms/:id/status` | `rooms:status_update` | Actualiza el estado operativo (`AVAILABLE`, `OCCUPIED`, `MAINTENANCE`); accesible por `HOUSEKEEPING`. |
-
-### Módulo de Usuarios (`/api/v1/users`)
-| Método | Ruta | Descripción |
+| Recurso / Canal | Ruta | Descripción |
 | :--- | :--- | :--- |
-| `POST` | `/api/v1/users` | Crea un usuario (`username`, `email`, `password` hasheada con `scrypt`, `roleId`). Devuelve `201 Created` sin exponer contraseña. |
-| `GET` | `/api/v1/users` | **Protegido con `authenticateJWT` + `authorizeRight('users:read')`** (HTTP 403 para `HOUSEKEEPING` y `GUEST`). Lista usuarios activos con paginación (`?page=1&limit=10`). |
-| `GET` | `/api/v1/users/:id` | Obtiene el detalle de un usuario activo (`404` si no existe). |
-| `PUT` | `/api/v1/users/:id` | Actualización completa del usuario previa validación DTO estricta. |
-| `DELETE` | `/api/v1/users/:id` | Eliminación lógica (*Soft Delete*, `isActive: false`). |
-
-### Módulo de Proyectos (`/api/v1/projects`)
-| Método | Ruta | Descripción |
-| :--- | :--- | :--- |
-| `POST` | `/api/v1/projects` | Crea un proyecto validando título (mín. 5 chars), presupuesto (`> 0`) y fecha de entrega. Devuelve `201 Created`. |
-| `GET` | `/api/v1/projects` | Lista proyectos activos con paginación (`?page=1&limit=10`) y metadatos de páginas. |
-| `GET` | `/api/v1/projects/:id` | Obtiene el detalle del proyecto y sus tareas asociadas (`404` si no existe). |
-| `PUT` | `/api/v1/projects/:id` | Actualización completa del proyecto previa validación DTO estricta. |
-| `DELETE` | `/api/v1/projects/:id` | Eliminación lógica (*Soft Delete*, `isActive: false`). |
-| `POST` | `/api/v1/projects/:id/tasks` | Crea una tarea vinculada al proyecto `:id`. |
-| `GET` | `/api/v1/projects/:id/tasks` | Retorna tareas del proyecto con filtro opcional `?status=TODO\|IN_PROGRESS\|COMPLETED`. |
-
-### Módulo de Tareas (`/api/v1/tasks`)
-| Método | Ruta | Descripción |
-| :--- | :--- | :--- |
-| `POST` | `/api/v1/tasks` | Crea una tarea indicando `projectId`, `title`, `description` y `priority` (`LOW`, `MEDIUM`, `HIGH`). |
-| `GET` | `/api/v1/tasks` | Lista tareas activas con paginación y filtros opcionales (`projectId`, `status`, `priority`). |
-| `GET` | `/api/v1/tasks/:id` | Obtiene una tarea activa por ID (`404` si no existe). |
-| `PUT` | `/api/v1/tasks/:id` | Actualización completa de la tarea previa validación DTO estricta. |
-| `PATCH` | `/api/v1/tasks/:id/status` | Actualización atómica del estado (`TODO`, `IN_PROGRESS`, `COMPLETED`). |
-| `DELETE` | `/api/v1/tasks/:id` | Eliminación lógica (*Soft Delete*, `isActive: false`). |
-
-### Infraestructura y Documentación
-- `GET /ping` — Liveness check (`pong`).
-- `GET /health` — Estado del servidor y del pool de base de datos (`200` activo / `503` durante apagado).
-- `GET /api-docs` — Documentación interactiva **Swagger UI**.
-- `GET /api-docs.json` — Especificación OpenAPI 3.0.3 en formato JSON.
+| **Swagger UI (OpenAPI 3.0)** | `GET /api/docs` | Documentación interactiva con botón *Authorize* (`bearerAuth` JWT) |
+| **Healthcheck (Liveness + Readiness)** | `GET /api/v1/health` | Verifica Event Loop lag, `SELECT 1` PostgreSQL y `PING` Redis (`200` / `503`) |
+| **Autenticación JWT (`HS256`)** | `POST /api/v1/auth/login`, `/register`, `/api/users/login` | Emisión de Bearer JWT, bcrypt (10 rondas) y Rate Limit OWASP API4 |
+| **Pacientes (PostgreSQL + Redis AOF)** | `POST/GET /api/v1/patients` | Persistencia transaccional, caché AOF y broadcast `patient_admitted` |
+| **Citas Clínicas (Clean Architecture)** | `POST/GET /api/v1/appointments`, `PATCH /:id/cancel` | Agendamiento con triage objetivo, control de traslapes y broadcast `appointment_scheduled` |
+| **Habitaciones, Reservas y Huéspedes** | `/api/v1/rooms`, `/api/v2/rooms`, `/api/v1/bookings`, `/api/v1/guests` | Controles HATEOAS (Richardson Nivel 3) y cabeceras RFC 8594 |
+| **Canal WebSocket (RFC 6455)** | `ws://<HOST>:3000/ws/notifications` | Notificaciones en tiempo real con Heartbeat `ping`/`pong` cada 30 s |
+| **Observabilidad de Colas** | `GET /api/admin/queues` | Panel Bull-Board protegido (JWT ADMIN o HTTP Basic) |
 
 ---
 
-## Instalación y Ejecución
+## 3. Configuración Local y Variables de Entorno
 
-1. **Instalar dependencias:**
-   ```bash
-   npm install
-   ```
+Copie la plantilla segura [`.env.example`](.env.example) (sin secretos reales):
 
-2. **Configurar variables de entorno:**
-   ```bash
-   cp .env.example .env
-   ```
-
-3. **Levantar PostgreSQL en Docker:**
-   ```bash
-   docker compose up -d
-   ```
-   *(Si tu usuario aún no pertenece al grupo `docker`, ejecuta `sudo docker compose up -d`.)*
-
-   **Credenciales para DBeaver / pgAdmin:**
-   - **Host:** `localhost`
-   - **Puerto:** `5432`
-   - **Base de datos:** `pms_db`
-   - **Usuario:** `pms_user`
-   - **Contraseña:** `pms_password`
-
-4. **Ejecutar el sembrado inicial idempotente (TypeORM + `DDLUtil.seedDefaultData`):**
-   ```bash
-   npm run seed
-   ```
-   Puedes ejecutar `npm run seed` múltiples veces seguidas: no generará duplicados ni excepciones.
-
-5. **Verificar tablas físicas, índices B-Tree y consulta relacional en PostgreSQL:**
-   ```bash
-   npm run db:verify
-   ```
-
-6. **Ejecutar en desarrollo (con recarga automática):**
-   ```bash
-   npm run dev
-   ```
-
-7. **Compilar a `dist/` y ejecutar en producción:**
-   ```bash
-   npm run build
-   npm start
-   ```
-
-8. **Verificación de tipos estrictos y pruebas automatizadas:**
-   ```bash
-   npm run typecheck
-   npm test
-   ```
-
----
-
-## Modelo Relacional en PostgreSQL (TypeORM)
-
-Registrado en `src/core/database/data-source.ts` (`entities: [Role, User, Project, Task, Comment]`):
-
-| Entidad | Tabla física | Relaciones e integridad referencial | Índices B-Tree en FK |
-| :--- | :--- | :--- | :--- |
-| `Role` | `roles` | `1:N` con `User` (`name` UNIQUE) | — |
-| `User` | `users` | `@ManyToOne` `Role` (`onDelete: RESTRICT`, `email` UNIQUE) | `idx_users_role_id` (`role_id`) |
-| `Project` | `projects` | `@ManyToOne` `User` (`owner`, `onDelete: CASCADE`), `@OneToMany` `Task` | `idx_projects_owner_id` (`owner_id`) |
-| `Task` | `tasks` | `@ManyToOne` `Project` (`onDelete: CASCADE`), `@ManyToOne` `User` (`assignedTo`, `onDelete: SET NULL`, nullable), `@OneToMany` `Comment` | `idx_tasks_project_id` (`project_id`), `idx_tasks_assigned_to_id` (`assigned_to_id`) |
-| `Comment` | `comments` | `@ManyToOne` `Task` (`onDelete: CASCADE`), `@ManyToOne` `User` (`author`, `onDelete: CASCADE`) | `idx_comments_task_id` (`task_id`), `idx_comments_author_id` (`author_id`) |
-
-### Consultas de verificación en DBeaver / pgAdmin
-
-```sql
--- 1. Verificar las 5 tablas físicas en plural
-SELECT table_name
-FROM information_schema.tables
-WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-ORDER BY table_name;
-
--- 2. Verificar los índices B-Tree en las claves foráneas
-SELECT tablename, indexname, indexdef
-FROM pg_indexes
-WHERE schemaname = 'public'
-ORDER BY tablename, indexname;
+```bash
+cp .env.example .env
+npm ci
+npm run build
+DB_ENGINE=in-memory QUEUES_ENABLED=false npm run dev
 ```
 
 ---
 
-## Prueba del Protocolo de Apagado Seguro (*Graceful Shutdown*)
+## 4. Calidad, Cobertura (≥80%), Linter y CI/CD
 
-Al iniciar el servidor (`npm start` o `npm run dev`) y enviar `Ctrl+C` (`SIGINT`) o `kill -TERM <pid>` (`SIGTERM`), la consola mostrará la secuencia ordenada de cierre:
+| Comando | Descripción |
+| :--- | :--- |
+| `npm run lint` | Verifica `tsc --noEmit`, cero `any` explícitos, higiene de seguridad y `ecosystem.config.js` |
+| `npm run build` | Compilación estricta de TypeScript hacia `dist/` |
+| `npm test` | Ejecuta la suite completa unitaria y de integración con Mocha + Chai + Sinon + Supertest |
+| `npm run test:cov` | Ejecuta pruebas con compuerta estricta `c8` (**≥80%** en líneas, branches y funciones) y genera `coverage/index.html` |
+| `npx pm2 start ecosystem.config.js` | Inicia el backend en modo clúster (`instances: 'max'`, `max_memory_restart: '350M'`) |
 
-```text
-[Shutdown] Received SIGTERM. Initiating graceful shutdown protocol (timeout=10000ms)...
-[Shutdown] Stopping HTTP server from accepting new connections...
-[Shutdown] All active HTTP requests completed and HTTP server closed.
-[Database] Draining and closing 10 pooled connection(s) for 'pms_in_memory'...
-[Database] All database connections closed cleanly.
-[Shutdown] Graceful shutdown completed successfully. Exiting with code 0.
+El pipeline automatizado en [`.github/workflows/ci.yml`](.github/workflows/ci.yml) valida en cada `push`, `pull_request` y etiqueta `v*`: `npm ci`, auditoría **GitLeaks**, `npm run lint`, `tsc --noEmit`, `npm run build`, `npm run test:cov` contra contenedores efímeros de PostgreSQL 16 y Redis 7, y build de la imagen Docker multi-stage verificando ejecución no-root (`USER node`).
+
+---
+
+## 5. Despliegue Productivo en Docker y AWS EC2
+
+Consulte el manual operativo completo en [`DEPLOYMENT.md`](DEPLOYMENT.md). Para levantar el stack productivo multi-stage con `docker-compose.prod.yml`:
+
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env.production up --build -d
+docker compose -f docker-compose.prod.yml ps
+curl -s http://<IP_O_DNS_EC2>:3000/api/v1/health
 ```
 
-Si alguna conexión permanece bloqueada más allá de los 10 segundos configurados (`SHUTDOWN_TIMEOUT_MS`), el temporizador de seguridad con `.unref()` fuerza la salida con código `1`.
+- **Instancia AWS EC2 en vivo:** `http://34.228.70.63:3000` (`ec2-34-228-70-63.compute-1.amazonaws.com`)
+- **Swagger UI:** `http://34.228.70.63:3000/api/docs`
+- **WebSocket:** `ws://34.228.70.63:3000/ws/notifications`

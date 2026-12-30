@@ -1,14 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { IncomingMessage, Server as HttpServer } from 'node:http';
+import { Duplex } from 'node:stream';
 import { RawData, WebSocket, WebSocketServer } from 'ws';
 import { logger } from '../utils/logger.util';
 
-export const WEBSOCKET_PATH = '/ws';
+export const WEBSOCKET_NOTIFICATIONS_PATH = '/ws/notifications';
+export const WEBSOCKET_PATH = WEBSOCKET_NOTIFICATIONS_PATH;
+export const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 
 export interface WebSocketBroadcastEnvelope<T = unknown> {
   event: string;
   data: T;
   timestamp: string;
+}
+
+export interface AttachWebSocketOptions {
+  paths?: string[];
+  heartbeatIntervalMs?: number;
 }
 
 interface InboundClientMessage {
@@ -18,13 +26,18 @@ interface InboundClientMessage {
 
 /**
  * Gateway modular WebSocket (RFC 6455) basado en el patrón Singleton.
- * Se adjunta al servidor HTTP nativo de Node.js en la ruta dedicada `/ws`
- * compartiendo el mismo puerto TCP y gestiona el ciclo de vida de clientes
- * concurrentes con difusión masiva (Broadcasting) y trazabilidad en Winston.
+ * Se adjunta al servidor HTTP nativo en `/ws/notifications` (y alias `/ws`),
+ * implementa Heartbeat automático (ping/pong cada 30 s) para depurar sockets zombis
+ * y difunde eventos clínicos en tiempo real mediante Broadcasting tipado.
  */
 export class WebSocketGateway {
   private static instance: WebSocketGateway | null = null;
   private wss: WebSocketServer | null = null;
+  private attachedServer: HttpServer | null = null;
+  private upgradeHandler: ((req: IncomingMessage, socket: Duplex, head: Buffer) => void) | null =
+    null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
+  private readonly aliveClients = new WeakMap<WebSocket, boolean>();
 
   private constructor() {}
 
@@ -36,37 +49,70 @@ export class WebSocketGateway {
   }
 
   /**
-   * Adjunta una instancia única de WebSocketServer al servidor HTTP nativo en `/ws`.
+   * Adjunta WebSocketServer en modo noServer al servidor HTTP nativo aceptando
+   * conexiones en `/ws/notifications` (y alias legado `/ws`) con Heartbeat cada 30s.
    */
-  public attach(httpServer: HttpServer, path: string = WEBSOCKET_PATH): WebSocketServer {
+  public attach(
+    httpServer: HttpServer,
+    pathOrOptions: string | AttachWebSocketOptions = {},
+  ): WebSocketServer {
     if (this.wss) {
       return this.wss;
     }
 
-    const wss = new WebSocketServer({ server: httpServer, path });
+    const options: AttachWebSocketOptions =
+      typeof pathOrOptions === 'string' ? { paths: [pathOrOptions] } : pathOrOptions;
+
+    const allowedPaths = new Set(options.paths ?? [WEBSOCKET_NOTIFICATIONS_PATH, '/ws']);
+    const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+
+    const wss = new WebSocketServer({ noServer: true });
     this.wss = wss;
+    this.attachedServer = httpServer;
+
+    this.upgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
+      const requestPath = (req.url ?? '').split('?')[0] ?? '';
+      if (!allowedPaths.has(requestPath)) {
+        socket.destroy();
+        return;
+      }
+
+      wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
+        wss.emit('connection', ws, req);
+      });
+    };
+
+    httpServer.on('upgrade', this.upgradeHandler);
 
     wss.on('connection', (socket: WebSocket, req: IncomingMessage) => {
       const clientId = randomUUID();
       const remoteAddress = req.socket.remoteAddress ?? 'unknown';
+      const connectedPath = (req.url ?? WEBSOCKET_NOTIFICATIONS_PATH).split('?')[0] ?? WEBSOCKET_NOTIFICATIONS_PATH;
+
+      this.aliveClients.set(socket, true);
+      socket.on('pong', () => {
+        this.aliveClients.set(socket, true);
+      });
 
       logger.info('WebSocket client connected', {
         channel: 'websocket',
         clientId,
         remoteAddress,
-        path,
+        path: connectedPath,
         activeClients: wss.clients.size,
       });
 
       const welcomePayload: WebSocketBroadcastEnvelope<{
         clientId: string;
         path: string;
+        heartbeatIntervalMs: number;
         activeClients: number;
       }> = {
         event: 'connection_established',
         data: {
           clientId,
-          path,
+          path: connectedPath,
+          heartbeatIntervalMs,
           activeClients: wss.clients.size,
         },
         timestamp: new Date().toISOString(),
@@ -109,12 +155,53 @@ export class WebSocketGateway {
       });
     });
 
+    // Mecanismo de Heartbeat (RFC 6455 ping/pong cada 30s) para liberar sockets inactivos
+    this.heartbeatTimer = setInterval(() => {
+      this.runHeartbeatSweep();
+    }, heartbeatIntervalMs);
+    this.heartbeatTimer.unref();
+
     logger.info('WebSocketGateway attached to HTTP server', {
       channel: 'websocket',
-      path,
+      paths: Array.from(allowedPaths),
+      heartbeatIntervalMs,
     });
 
     return wss;
+  }
+
+  /**
+   * Ejecuta un barrido Heartbeat (ping/pong): termina sockets que no respondieron
+   * al ping previo y envía una nueva trama de control ping a los activos.
+   */
+  public runHeartbeatSweep(): { pinged: number; terminated: number } {
+    if (!this.wss) {
+      return { pinged: 0, terminated: 0 };
+    }
+
+    let pinged = 0;
+    let terminated = 0;
+
+    for (const client of this.wss.clients) {
+      if (client.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+
+      if (this.aliveClients.get(client) === false) {
+        logger.warn('Terminating unresponsive WebSocket client (heartbeat timeout)', {
+          channel: 'websocket',
+        });
+        client.terminate();
+        terminated += 1;
+        continue;
+      }
+
+      this.aliveClients.set(client, false);
+      client.ping();
+      pinged += 1;
+    }
+
+    return { pinged, terminated };
   }
 
   /**
@@ -163,10 +250,21 @@ export class WebSocketGateway {
   }
 
   /**
-   * Cierra ordenadamente las conexiones activas y libera el servidor WebSocket
-   * durante el protocolo Graceful Shutdown o la limpieza de pruebas.
+   * Detiene el temporizador Heartbeat, desvincula el evento upgrade y cierra
+   * ordenadamente las conexiones activas durante Graceful Shutdown o pruebas.
    */
   public async close(): Promise<void> {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+
+    if (this.attachedServer && this.upgradeHandler) {
+      this.attachedServer.off('upgrade', this.upgradeHandler);
+      this.attachedServer = null;
+      this.upgradeHandler = null;
+    }
+
     if (!this.wss) {
       return;
     }

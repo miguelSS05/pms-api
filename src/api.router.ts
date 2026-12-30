@@ -14,6 +14,10 @@ import { createTasksModule, TaskRecord, TasksModule } from './components/tasks';
 import { createUsersModule, UsersModule } from './components/users';
 import { DatabaseConnection } from './core/database';
 import {
+  ClinicalAppointmentsPresentationModule,
+  createClinicalAppointmentsPresentationModule,
+} from './presentation';
+import {
   createLoginRateLimiter,
   RateLimiterOverrides,
 } from './middlewares/rate-limit.middleware';
@@ -61,6 +65,8 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
     database: options.database,
     cache: options.patientsCache,
   });
+  const appointmentsModule: ClinicalAppointmentsPresentationModule =
+    createClinicalAppointmentsPresentationModule();
   const reservationsModule: ReservationsModule = createReservationsModule();
 
   const router = Router();
@@ -73,6 +79,11 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
     { name: 'BookingsModule', mountPath: '/bookings', subRouter: bookingsModule.router },
     { name: 'GuestsModule', mountPath: '/guests', subRouter: guestsModule.router },
     { name: 'PatientsModule', mountPath: '/patients', subRouter: patientsModule.router },
+    {
+      name: 'ClinicalAppointmentsModule (Clean Architecture)',
+      mountPath: '/appointments',
+      subRouter: appointmentsModule.router,
+    },
     {
       name: 'ReservationsModule',
       mountPath: '/reservations',
@@ -105,6 +116,7 @@ export function createApiV1Router(options: ApiV1RouterOptions = {}): ApiV1Router
       bookingsModule.reset();
       guestsModule.reset();
       patientsModule.reset();
+      appointmentsModule.reset();
       reservationsModule.reset();
       projectsModule.reset();
       tasksModule.reset();

@@ -1,0 +1,84 @@
+# ==============================================================================
+# Docker Compose de Producción — PMS API v5.0.0-pms-production-ready
+# Uso en AWS EC2:
+#   docker compose -f docker-compose.prod.yml --env-file .env.production up --build -d
+# ==============================================================================
+services:
+  pms-db:
+    image: postgres:16-alpine
+    container_name: pms-db
+    restart: always
+    env_file:
+      - path: .env.production
+        required: false
+      - path: .env.docker
+        required: false
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-pms_db}
+      POSTGRES_USER: ${POSTGRES_USER:-pms_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pms_secure_pass_2026}
+    ports:
+      - '127.0.0.1:${DB_PORT:-5432}:5432'
+    volumes:
+      - postgres_pms_data:/var/lib/postgresql/data
+    networks:
+      - pms-network
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-pms_user} -d ${POSTGRES_DB:-pms_db}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  pms-cache:
+    image: redis:7-alpine
+    container_name: pms-cache
+    restart: always
+    command: ['redis-server', '--appendonly', 'yes', '--appendfsync', 'everysec']
+    ports:
+      - '127.0.0.1:${REDIS_PORT:-6379}:6379'
+    volumes:
+      - redis_pms_data:/data
+    networks:
+      - pms-network
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pms-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    image: pms-backend:v5.0.0
+    container_name: pms-api
+    restart: always
+    env_file:
+      - path: .env.production
+        required: false
+      - path: .env.docker
+        required: false
+    ports:
+      - '${PORT:-3000}:3000'
+    depends_on:
+      pms-db:
+        condition: service_healthy
+      pms-cache:
+        condition: service_healthy
+    networks:
+      - pms-network
+    healthcheck:
+      test: ['CMD-SHELL', 'wget -qO- http://127.0.0.1:3000/api/v1/health || exit 1']
+      interval: 20s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
+volumes:
+  postgres_pms_data:
+  redis_pms_data:
+
+networks:
+  pms-network:
+    driver: bridge

@@ -2,6 +2,10 @@
   "include": [
     "src/app.ts",
     "src/api.router.ts",
+    "src/domain/**/*.ts",
+    "src/application/**/*.ts",
+    "src/infrastructure/**/*.ts",
+    "src/presentation/**/*.ts",
     "src/components/auth/**/*.ts",
     "src/components/bookings/**/*.ts",
     "src/components/health/**/*.ts",
