@@ -132,6 +132,7 @@ export function createApp(options: CreateAppOptions = {}): AppBundle {
           styleSrc: ["'self'", "'unsafe-inline'"],
           scriptSrc: ["'self'", "'unsafe-inline'"],
           imgSrc: ["'self'", 'data:'],
+          upgradeInsecureRequests: null,
         },
       },
     }),
